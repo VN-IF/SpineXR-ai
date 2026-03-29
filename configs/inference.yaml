@@ -1,0 +1,20 @@
+# SpineXR Inference Configuration
+
+# Model
+weights_path: runs/spinexr/weights/best.pt
+device: cpu             # Override with "cuda:0" on GPU
+
+# Inference
+conf_threshold: 0.25    # Minimum confidence for detections
+iou_threshold: 0.45     # NMS IoU threshold
+imgsz: 1024
+max_det: 50             # Max detections per image
+
+# API
+api_host: 0.0.0.0
+api_port: 8000
+
+# Modal.com
+modal_gpu: "T4"
+modal_timeout: 60
+modal_volume_name: "spinexr-weights"

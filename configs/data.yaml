@@ -1,0 +1,19 @@
+# SpineXR YOLOv8 Dataset Configuration
+# Reference: https://docs.ultralytics.com/datasets/detect/
+
+path: ../data/processed
+train: images/train
+val: images/val
+test: images/test
+
+# 7 lesion classes ("No finding" excluded - no bounding boxes)
+# Images with "No finding" are included as negative samples (empty label files)
+nc: 7
+names:
+  0: Osteophytes
+  1: Disc space narrowing
+  2: Foraminal stenosis
+  3: Other lesions
+  4: Spondylolysthesis
+  5: Surgical implant
+  6: Vertebral collapse

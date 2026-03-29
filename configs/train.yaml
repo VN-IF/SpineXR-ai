@@ -1,0 +1,57 @@
+# SpineXR YOLOv8 Training Hyperparameters
+# Optimized for medical X-ray imaging
+
+# Model
+model: yolov8m.pt
+data: configs/data.yaml
+epochs: 150
+patience: 30
+batch: 16
+imgsz: 1024
+device: 0
+
+# Optimizer
+optimizer: AdamW
+lr0: 0.001
+lrf: 0.01
+weight_decay: 0.0005
+warmup_epochs: 5
+warmup_momentum: 0.8
+
+# ============================================================
+# Augmentation (CONSERVATIVE for medical imaging)
+# ============================================================
+# X-ray images are grayscale — no color augmentations
+hsv_h: 0.0
+hsv_s: 0.0
+hsv_v: 0.15
+
+# Geometric — very conservative (anatomy is orientation-sensitive)
+degrees: 5.0
+translate: 0.1
+scale: 0.2
+shear: 0.0
+perspective: 0.0
+
+# Flips
+flipud: 0.0       # NEVER flip vertically (spine has up/down semantics)
+fliplr: 0.5       # Horizontal flip is safe
+
+# DISABLED — these destroy anatomical context in medical images
+mosaic: 0.0
+mixup: 0.0
+copy_paste: 0.0
+
+# ============================================================
+# Loss tuning for class imbalance
+# ============================================================
+fl_gamma: 1.5     # Focal loss gamma (helps with Osteophytes dominance)
+
+# ============================================================
+# Logging and checkpoints
+# ============================================================
+project: runs
+name: spinexr
+exist_ok: true
+plots: true
+save_period: 10
