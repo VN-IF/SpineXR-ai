@@ -1,0 +1,69 @@
+# =============================================================================
+# SpineXR-ai .gitignore
+# =============================================================================
+
+# === MEDICAL DATA (CRITICAL - PhysioNet Restricted License) ===
+data/
+*.dicom
+*.dcm
+*.nii
+*.nii.gz
+
+# === Model Weights & Training Outputs ===
+*.pt
+*.onnx
+*.engine
+*.torchscript
+runs/
+weights/
+wandb/
+mlruns/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+*.so
+.venv/
+venv/
+env/
+
+# === Jupyter ===
+.ipynb_checkpoints/
+
+# === IDE ===
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# === OS ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === Environment & Secrets ===
+.env
+.env.*
+!.env.example
+
+# === DVC ===
+/data/*.dvc
+.dvc/tmp/
+.dvc/cache/
+
+# === Archives ===
+*.zip
+*.tar.gz
+*.tar.bz2
+*.7z
+
+# === Logs ===
+*.log
+logs/
