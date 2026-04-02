@@ -1,0 +1,32 @@
+# Data (mount as volume, don't bake into image)
+data/
+
+# Training outputs (mount as volume)
+runs/
+
+# Git
+.git/
+.gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.*
+
+# Jupyter
+.ipynb_checkpoints/
+notebooks/
