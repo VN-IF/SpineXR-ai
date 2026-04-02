@@ -21,13 +21,13 @@ def organize() -> None:
 
     # Check if already organized
     if raw_dir.exists() and (raw_dir / "annotations").exists():
-        print("✓ Data already organized (data/raw/annotations/ exists). Skipping.")
+        print("[OK] Data already organized (data/raw/annotations/ exists). Skipping.")
         return
 
     # Check source data exists
     annotations_dir = DATA_DIR / "annotations"
     if not annotations_dir.exists():
-        print("✗ No data/annotations/ found. Place VinDr-SpineXR data in data/ first.")
+        print("[ERROR] No data/annotations/ found. Place VinDr-SpineXR data in data/ first.")
         sys.exit(1)
 
     print("Moving data/ contents into data/raw/ ...")
@@ -58,7 +58,7 @@ def organize() -> None:
     interim_dir = DATA_DIR / "interim"
     for subdir in ["images/train", "images/test"]:
         (interim_dir / subdir).mkdir(parents=True, exist_ok=True)
-    print("✓ Created data/interim/images/{train,test}/")
+    print("[OK] Created data/interim/images/{train,test}/")
 
     # Create processed directory structure
     processed_dir = DATA_DIR / "processed"
@@ -71,9 +71,9 @@ def organize() -> None:
         "labels/test",
     ]:
         (processed_dir / subdir).mkdir(parents=True, exist_ok=True)
-    print("✓ Created data/processed/{images,labels}/{train,val,test}/")
+    print("[OK] Created data/processed/{images,labels}/{train,val,test}/")
 
-    print("\n✓ Data reorganization complete!")
+    print("\n[OK] Data reorganization complete!")
     print(f"  Raw data:      {raw_dir}")
     print(f"  Interim data:  {interim_dir}")
     print(f"  Processed data:{processed_dir}")
