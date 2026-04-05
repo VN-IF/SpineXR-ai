@@ -112,24 +112,37 @@ class SpineXRModel:
 # ---------------------------------------------------------------------------
 # FastAPI web endpoint
 # ---------------------------------------------------------------------------
-@app.function(image=image, volumes={"/weights": weights_volume}, timeout=60)
+@app.function(
+    image=image,
+    volumes={"/weights": weights_volume},
+    secrets=[modal.Secret.from_name("spinexr-secrets")],
+    timeout=60,
+)
 @modal.asgi_app()
 def web_app():
     """Expose FastAPI endpoint on Modal."""
+    import os
     import time
 
-    from fastapi import FastAPI, File, UploadFile
+    from fastapi import FastAPI, File, Header, HTTPException, UploadFile
     from ultralytics import YOLO
+
+    SERVICE_TOKEN = os.environ.get("BACKEND_SERVICE_TOKEN", "")
 
     api = FastAPI(title="SpineXR AI API")
     model = YOLO(WEIGHTS_PATH)
+
+    def verify_token(authorization: str = Header(default="")):
+        if SERVICE_TOKEN and authorization != f"Bearer {SERVICE_TOKEN}":
+            raise HTTPException(status_code=401, detail="Unauthorized")
 
     @api.get("/health")
     async def health():
         return {"status": "ok", "model_loaded": True}
 
     @api.post("/predict")
-    async def predict(file: UploadFile = File(...)):
+    async def predict(file: UploadFile = File(...), authorization: str = Header(default="")):
+        verify_token(authorization)
         import cv2
         import numpy as np
 
