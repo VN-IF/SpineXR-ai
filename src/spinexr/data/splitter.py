@@ -13,6 +13,7 @@ import pandas as pd
 from sklearn.model_selection import StratifiedShuffleSplit
 
 from spinexr.constants import RANDOM_SEED, VAL_FRACTION
+from spinexr.utils import set_seed
 
 # Severity ranking (higher = more severe, used for stratification)
 SEVERITY_RANK = {
@@ -65,6 +66,8 @@ def split_train_val(
     Returns:
         Split statistics dict.
     """
+    set_seed(seed)
+
     # Get study-level labels for stratification
     study_labels = get_study_primary_label(annotations)
 
