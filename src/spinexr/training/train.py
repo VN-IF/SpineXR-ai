@@ -5,6 +5,9 @@ from pathlib import Path
 import yaml
 from ultralytics import YOLO
 
+from spinexr.constants import RANDOM_SEED
+from spinexr.utils import set_seed
+
 
 def train_model(
     config_path: Path,
@@ -18,6 +21,9 @@ def train_model(
     """
     with open(config_path) as f:
         config = yaml.safe_load(f)
+
+    seed = int(config.get("seed", RANDOM_SEED))
+    set_seed(seed)
 
     model_name = config.pop("model", "yolov8m.pt")
     data_path = config.pop("data", "configs/data.yaml")
@@ -35,11 +41,14 @@ def train_prototype(
     data_yaml: str = "configs/data.yaml",
     epochs: int = 50,
     imgsz: int = 1024,
+    seed: int = RANDOM_SEED,
 ) -> None:
     """Quick training run on prototype subset (Week 1).
 
     Uses YOLOv8n (nano) for fast iteration.
     """
+    set_seed(seed)
+
     model = YOLO("yolov8n.pt")
     results = model.train(
         data=data_yaml,
@@ -47,6 +56,7 @@ def train_prototype(
         imgsz=imgsz,
         batch=8,
         patience=15,
+        seed=seed,
         project="runs",
         name="spinexr_prototype",
         exist_ok=True,
