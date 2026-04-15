@@ -1,0 +1,410 @@
+# Configuration Guide
+
+Detailed explanation of configuration files in the SpineXR AI service.
+
+---
+
+## 1. Overview of config files
+
+| File | Purpose | When to edit |
+|---|---|---|
+| `pyproject.toml` | Project metadata + dependencies + tool config | When adding/removing packages or changing tool settings |
+| `configs/data.yaml` | Ultralytics YOLO dataset config | When changing data structure or number of classes |
+| `configs/train.yaml` | Training hyperparameters | When tuning the model |
+| `configs/inference.yaml` | Runtime config for API/deploy | When changing confidence threshold, device |
+| `.env` | Secrets + per-environment values | On each machine/environment |
+| `.env.example` | Template for `.env` (committed to git) | When adding a new env var |
+| `.pre-commit-config.yaml` | Git hooks that run before each commit | Rarely |
+| `Makefile` | Shortcuts for commonly used commands | When adding a new workflow |
+| `Dockerfile` + `docker-compose.yml` | Containerize training and API | When changing the runtime environment |
+
+---
+
+## 2. `pyproject.toml` — The heart of the project
+
+### 2.1 Structure
+
+```toml
+[project]
+name = "spinexr"
+version = "0.1.0"
+requires-python = ">=3.10,<3.12"
+dependencies = [
+    "ultralytics>=8.1.0,<9.0",   # core: needed for both training and inference
+    "pydicom>=2.4.0",             # core: read DICOM files
+    ...
+]
+
+[project.optional-dependencies]
+api = [...]      # FastAPI, uvicorn, pinecone — only when running the API
+deploy = [...]   # Modal, boto3, httpx — only when deploying to cloud
+dev = [...]      # pytest, ruff, jupyter — only during development
+```
+
+### 2.2 How to install
+
+```bash
+pip install -e .              # core deps only
+pip install -e ".[dev]"       # core + dev tools
+pip install -e ".[api]"       # core + API stack
+pip install -e ".[dev,api]"   # full local dev setup
+pip install -e ".[deploy]"    # core + Modal stack
+```
+
+`-e` (editable install) — code changes take effect immediately, no reinstall needed.
+
+---
+
+## 3. Why not use `requirements-train.txt` + `requirements-serve.txt`?
+
+This is a common pattern in many ML projects: split into two requirements files so the inference image is lighter than the training image. The pattern is **not wrong**, but `pyproject.toml` with optional dependencies solves the same problem **better**. Reasons:
+
+### 3.1 Single source of truth
+
+**With two requirements files:**
+```
+requirements-train.txt          requirements-serve.txt
+ultralytics>=8.1.0              ultralytics>=8.1.0
+pydicom>=2.4.0                  pydicom>=2.4.0
+opencv-python-headless>=4.8.0   opencv-python-headless>=4.8.0
+numpy>=1.24.0,<2.0              numpy>=1.24.0,<2.0
+pandas>=2.0.0                   fastapi>=0.104.0
+scikit-learn>=1.3.0             uvicorn[standard]>=0.24.0
+matplotlib>=3.7.0               python-multipart>=0.0.6
+seaborn>=0.12.0
+jupyter>=1.0.0
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+...
+```
+
+The core (ultralytics, pydicom, opencv, numpy) is **duplicated**. When updating the `numpy` version, both files must be edited. Sooner or later one gets forgotten → version drift → a "works on my machine" bug.
+
+**With `pyproject.toml`:**
+```toml
+dependencies = [           # core - written once
+    "ultralytics>=8.1.0",
+    "pydicom>=2.4.0",
+    "opencv-python-headless>=4.8.0",
+    "numpy>=1.24.0,<2.0",
+]
+
+[project.optional-dependencies]
+api = ["fastapi", "uvicorn"]   # only the differences
+dev = ["pytest", "jupyter"]
+```
+
+Update numpy → edit in one place → all four environments use the new version.
+
+### 3.2 More flexible combinations
+
+With two requirements files, each environment combination = one more file:
+
+```
+requirements-train.txt
+requirements-serve.txt
+requirements-train-dev.txt    ← train + jupyter + pytest
+requirements-serve-dev.txt    ← serve + pytest
+requirements-deploy.txt       ← Modal + boto3
+```
+
+The more files, the more inconsistencies. With `pyproject.toml`, groups **compose freely**:
+
+```bash
+pip install -e ".[dev]"           # train + dev tools
+pip install -e ".[api]"           # serve only
+pip install -e ".[dev,api]"       # train + serve + dev tools (CI)
+pip install -e ".[deploy]"        # Modal deployment
+pip install -e ".[dev,api,deploy]" # full stack
+```
+
+No need to create new files when adding a combination.
+
+### 3.3 Centralized package metadata + tool config
+
+`pyproject.toml` contains not just dependencies, but also:
+
+```toml
+[project]
+name = "spinexr"
+version = "0.1.0"
+requires-python = ">=3.10,<3.12"   # enforce Python version
+authors = [...]
+license = {...}
+
+[tool.setuptools.packages.find]
+where = ["src"]                     # auto-install the "spinexr" package
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+```
+
+With `requirements.txt` you also need:
+- `setup.py` or `setup.cfg` for package metadata
+- `.ruffrc` for ruff config
+- `pytest.ini` for pytest config
+- `MANIFEST.in` for package data
+
+→ 4-5 scattered files instead of one.
+
+### 3.4 Editable install + import resolution
+
+```bash
+pip install -e .
+```
+
+After this command, `import spinexr` works everywhere on your machine — no need to add `sys.path.append("src")` at the top of every script. Pure `requirements.txt` cannot do this (needs `setup.py`).
+
+### 3.5 Modern standard (PEP 621)
+
+- `requirements.txt` is a pattern from the 2010s with no official spec
+- `pyproject.toml` is **PEP 517/518/621**, officially endorsed by Python.org
+- The modern tool ecosystem (`uv`, `poetry`, `pdm`, `hatch`, `rye`) all use `pyproject.toml`
+
+### 3.6 When should you STILL use `requirements.txt`?
+
+`pyproject.toml` declares **version ranges** (e.g. `numpy>=1.24,<2.0`). Production deployments need to **lock exact versions** for reproducibility:
+
+```
+# requirements.lock (generated)
+numpy==1.26.4
+ultralytics==8.1.42
+pydicom==2.4.4
+...
+```
+
+Common pattern: `pyproject.toml` for **declaration**, a lock file for **production deploy**. The lock file is generated by `pip-compile`, `uv pip compile`, or `poetry lock` — not written by hand.
+
+```bash
+# Generate lock file
+uv pip compile pyproject.toml -o requirements.lock
+
+# Production install
+pip install -r requirements.lock
+```
+
+**Do not** write `requirements.txt` by hand — that is the worst of both worlds.
+
+### 3.7 Comparison summary
+
+| Criterion | 2 × requirements.txt | pyproject.toml |
+|---|---|---|
+| Single source of truth | ❌ duplicated core deps | ✅ |
+| Flexible env combinations | ❌ new file per combination | ✅ free composition |
+| Package metadata | ❌ needs `setup.py` | ✅ integrated |
+| Tool config (ruff, pytest) | ❌ separate files | ✅ integrated |
+| Editable install | ❌ | ✅ |
+| Modern standard | ❌ ad-hoc | ✅ PEP 621 |
+| Production lock | ❌ maintain manually | ✅ generated from pyproject |
+
+### 3.8 Lighter inference image — still achievable
+
+The main concern with the two-requirements pattern is: the serving image should not include pandas/jupyter/matplotlib (heavy). With `pyproject.toml` + Docker multi-stage, you still get this:
+
+```dockerfile
+# Dockerfile (multi-stage)
+FROM python:3.11-slim AS base
+COPY pyproject.toml .
+
+# Training stage: full install
+FROM base AS train
+RUN pip install -e ".[dev]"
+
+# API stage: minimal install
+FROM base AS api
+RUN pip install -e ".[api]"   # NO pandas, jupyter, matplotlib
+CMD ["uvicorn", "spinexr.inference.app:app", ...]
+```
+
+Different build targets → different image sizes:
+```bash
+docker build --target train -t spinexr:train .   # ~5 GB
+docker build --target api -t spinexr:api .       # ~1.5 GB
+```
+
+→ The "lighter image" benefit of the two-requirements pattern is **fully preserved**, without losing the other benefits of `pyproject.toml`.
+
+---
+
+## 4. `configs/*.yaml` — Hyperparameters separated from code
+
+### 4.1 `data.yaml` — Dataset descriptor
+
+```yaml
+path: ../data/processed
+train: images/train
+val: images/val
+test: images/test
+nc: 7                       # number of classes
+names:
+  0: Osteophytes
+  1: Disc space narrowing
+  ...
+```
+
+This is the **required** format for Ultralytics. YOLO reads this file to find the dataset and its classes.
+
+### 4.2 `train.yaml` — Training hyperparameters
+
+Three main groups:
+
+**Model & schedule:**
+```yaml
+model: yolov8m.pt
+imgsz: 1024              # X-rays need high resolution
+epochs: 150
+patience: 30             # early stopping
+batch: 16
+optimizer: AdamW
+lr0: 0.001
+```
+
+**Augmentation (conservative for medical imaging):**
+```yaml
+hsv_h: 0.0               # X-rays are grayscale, no color shift
+flipud: 0.0              # NO vertical flip — spine has a top/bottom orientation
+fliplr: 0.5              # horizontal flip OK
+mosaic: 0.0              # NOT used — breaks anatomical structure
+degrees: 5.0             # slight rotation ±5°
+```
+
+**Loss tuning:**
+```yaml
+fl_gamma: 1.5            # Focal loss — handles 46.9x class imbalance
+```
+
+### 4.3 `inference.yaml` — Runtime config
+
+```yaml
+weights_path: runs/spinexr/weights/best.pt
+device: cpu              # switch to "cuda:0" when a GPU is available
+conf_threshold: 0.25     # only show detections with conf > 25%
+iou_threshold: 0.45      # NMS threshold
+imgsz: 1024
+max_det: 50
+
+api_host: 0.0.0.0
+api_port: 8000
+
+modal_gpu: "T4"
+modal_timeout: 60
+```
+
+### 4.4 Why separate config from code?
+
+- **Easier experimentation:** changing a hyperparameter does not require editing Python code → no risk of breaking logic
+- **Reproducibility:** each training run saves its config file → you know exactly what settings were used
+- **Cleaner code review:** a PR that changes a hyperparameter only diffs YAML, not mixed with code changes
+- **A/B testing:** easy to create `train_v2.yaml`, `train_aggressive.yaml` for comparison
+
+---
+
+## 5. `.env` vs `.env.example`
+
+### Structure
+
+```bash
+# .env.example (committed to git — template)
+PINECONE_API_KEY=your-pinecone-api-key-here
+S3_BUCKET_NAME=spinexr-uploads
+...
+
+# .env (NOT committed — gitignored)
+PINECONE_API_KEY=pcsk_xxxxxxxxxxxxxxxxxxxxxx
+S3_BUCKET_NAME=spinexr-uploads-dev
+...
+```
+
+### Rules
+
+- **`.env.example`** = template with dummy values, committed to git so the team knows which env vars are needed
+- **`.env`** = real values, different on each machine/environment, never committed
+- When adding a new env var: update `.env.example` in the same commit so the team stays in sync
+
+### Why do we need `.env.example`?
+
+If there is only `.env` (gitignored), new team members won't know which env vars to set. They'd have to read the entire codebase looking for `os.environ.get(...)` → tedious and error-prone.
+
+`.env.example` is a **contract**: it lists every required env var, with comments explaining each one.
+
+---
+
+## 6. `.pre-commit-config.yaml` — Automatic git hooks
+
+Runs automatically before every `git commit`:
+
+| Hook | Purpose |
+|---|---|
+| `ruff --fix` | Lint Python code, auto-fix style issues |
+| `ruff-format` | Format code (Black-like) |
+| `trailing-whitespace` | Remove trailing whitespace |
+| `end-of-file-fixer` | Ensure files end with a newline |
+| `check-yaml` | Validate YAML syntax |
+| `check-added-large-files` | Block commits of files > 500KB (protects DICOM/weights) |
+| `detect-private-key` | Block commits if a secret is detected |
+| `check-merge-conflict` | Block commits with `<<<<<<` markers |
+
+Set up once via `make setup`. After that it runs automatically.
+
+---
+
+## 7. `Makefile` — Workflow shortcuts
+
+Acts as the "single entry point" for all workflows:
+
+```makefile
+make setup       # Create venv + install dependencies + pre-commit
+make data        # Data pipeline: organize → convert → labels → split
+make train       # Train the YOLO model
+make deploy      # Deploy to Modal.com
+make docker-*    # Docker workflows (build, train, api)
+make lint        # Run ruff
+make test        # Run pytest
+make clean       # Remove cache, runs, build artifacts
+```
+
+Benefits:
+- New contributors only need `make setup` → no need to read long docs
+- Target names are short, easier to remember than full commands
+- Dependencies between targets are handled by Make
+
+---
+
+## 8. Relationships between config files
+
+```
+                    ┌──────────────────┐
+                    │  pyproject.toml  │  ← package + deps + tool config
+                    └────────┬─────────┘
+                             │ install
+                             ▼
+                    ┌──────────────────┐
+                    │   .venv / venv   │
+                    └────────┬─────────┘
+                             │
+              ┌──────────────┼──────────────┐
+              │              │              │
+              ▼              ▼              ▼
+      ┌─────────────┐ ┌───────────┐ ┌──────────────┐
+      │ Makefile    │ │  scripts/ │ │  Dockerfile  │
+      │ shortcuts   │ │  train.py │ │  multi-stage │
+      └──────┬──────┘ │  ...      │ └──────────────┘
+             │        └─────┬─────┘
+             │              │ reads
+             ▼              ▼
+      ┌─────────────────────────┐
+      │  configs/*.yaml         │ ← hyperparameters
+      │  .env                   │ ← secrets + per-env
+      └─────────────────────────┘
+```
+
+In short:
+- `pyproject.toml` = **what to install**
+- `configs/*.yaml` = **how to train/infer**
+- `.env` = **secrets + environment-specific**
+- `Makefile` + `Dockerfile` = **how to run**

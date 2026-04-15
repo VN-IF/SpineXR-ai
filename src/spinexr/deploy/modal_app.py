@@ -1,5 +1,22 @@
 """Modal.com serverless GPU deployment for SpineXR.
 
+API contract (see spec section 6):
+    POST /predict
+    Authorization: Bearer <AI_SERVICE_TOKEN>
+    Body: {
+        "run_id": "uuid",
+        "s3_key": "cases/abc/uploads/xyz.png",
+        "callback_url": "https://api.spinexr.app/v1/internal/runs/uuid/complete",
+        "callback_error_url": "https://api.spinexr.app/v1/internal/runs/uuid/fail"
+    }
+
+Flow:
+    1. Backend dispatches job (sync ack 202)
+    2. AI downloads image from S3 using s3_key
+    3. YOLO inference + embedding extraction
+    4. Pinecone upsert for similar-case index
+    5. POST result to callback_url (success) or callback_error_url (failure)
+
 Usage:
     modal deploy src/spinexr/deploy/modal_app.py
     modal serve src/spinexr/deploy/modal_app.py   # Dev mode with hot reload
@@ -17,11 +34,14 @@ image = (
     .pip_install(
         "ultralytics>=8.1.0",
         "fastapi>=0.104.0",
-        "python-multipart>=0.0.6",
+        "pydantic>=2.0.0",
         "pydicom>=2.4.0",
         "opencv-python-headless>=4.8.0",
         "numpy>=1.24.0,<2.0",
         "Pillow>=10.0.0",
+        "boto3>=1.34.0",
+        "pinecone-client>=3.0.0",
+        "httpx>=0.26.0",
     )
 )
 
@@ -31,131 +51,163 @@ WEIGHTS_PATH = "/weights/best.pt"
 
 
 # ---------------------------------------------------------------------------
-# Model class (GPU-accelerated)
-# ---------------------------------------------------------------------------
-@app.cls(
-    gpu="T4",
-    image=image,
-    volumes={"/weights": weights_volume},
-    timeout=60,
-    container_idle_timeout=300,
-)
-class SpineXRModel:
-    """Serverless GPU inference for spine X-ray analysis."""
-
-    @modal.enter()
-    def load_model(self):
-        """Load YOLO model once when container starts."""
-        from ultralytics import YOLO
-
-        self.model = YOLO(WEIGHTS_PATH)
-        print(f"Model loaded from {WEIGHTS_PATH}")
-
-    @modal.method()
-    def predict(self, image_bytes: bytes) -> list[dict]:
-        """Run inference on JPG/PNG image bytes."""
-        import cv2
-        import numpy as np
-
-        nparr = np.frombuffer(image_bytes, np.uint8)
-        image = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
-
-        results = self.model.predict(image, conf=0.25, iou=0.45, verbose=False)
-        detections = []
-        for result in results:
-            for box in result.boxes:
-                detections.append({
-                    "class_id": int(box.cls[0]),
-                    "class_name": self.model.names[int(box.cls[0])],
-                    "confidence": float(box.conf[0]),
-                    "bbox": box.xyxy[0].tolist(),
-                })
-        return detections
-
-    @modal.method()
-    def predict_dicom(self, dicom_bytes: bytes) -> list[dict]:
-        """Run inference on DICOM file bytes (with full preprocessing)."""
-        import io
-
-        import cv2
-        import numpy as np
-        import pydicom
-        from pydicom.pixel_data_handlers.util import apply_voi_lut
-
-        ds = pydicom.dcmread(io.BytesIO(dicom_bytes))
-        pixel_array = apply_voi_lut(ds.pixel_array, ds).astype(np.float64)
-
-        if getattr(ds, "PhotometricInterpretation", "") == "MONOCHROME1":
-            pixel_array = pixel_array.max() - pixel_array
-
-        pmin, pmax = pixel_array.min(), pixel_array.max()
-        if pmax > pmin:
-            pixel_array = (pixel_array - pmin) / (pmax - pmin) * 255.0
-        image = pixel_array.astype(np.uint8)
-
-        # CLAHE
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        image = clahe.apply(image)
-
-        # Resize
-        h, w = image.shape[:2]
-        if max(h, w) > 1024:
-            if h >= w:
-                new_h, new_w = 1024, int(w * 1024 / h)
-            else:
-                new_w, new_h = 1024, int(h * 1024 / w)
-            image = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
-
-        return self.predict(cv2.imencode(".jpg", image)[1].tobytes())
-
-
-# ---------------------------------------------------------------------------
 # FastAPI web endpoint
 # ---------------------------------------------------------------------------
-@app.function(image=image, volumes={"/weights": weights_volume}, timeout=60)
+@app.function(
+    image=image,
+    gpu="T4",
+    volumes={"/weights": weights_volume},
+    secrets=[modal.Secret.from_name("spinexr-secrets")],
+    timeout=120,
+    container_idle_timeout=300,
+)
 @modal.asgi_app()
 def web_app():
-    """Expose FastAPI endpoint on Modal."""
+    """Expose FastAPI endpoint on Modal — matches spec section 6."""
+    import os
     import time
 
-    from fastapi import FastAPI, File, UploadFile
+    import boto3
+    import cv2
+    import httpx
+    import numpy as np
+    from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
+    from pinecone import Pinecone, ServerlessSpec
+    from pydantic import BaseModel
     from ultralytics import YOLO
 
-    api = FastAPI(title="SpineXR AI API")
-    model = YOLO(WEIGHTS_PATH)
+    # ---- Config from environment ----
+    AI_SERVICE_TOKEN = os.environ.get("AI_SERVICE_TOKEN", "")
+    BACKEND_CALLBACK_TOKEN = os.environ.get("BACKEND_CALLBACK_TOKEN", "")
+    AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
+    S3_BUCKET = os.environ.get("S3_BUCKET_NAME", "")
+    PINECONE_API_KEY = os.environ.get("PINECONE_API_KEY", "")
+    PINECONE_INDEX_NAME = os.environ.get("PINECONE_INDEX_NAME", "spinexr-cases-dev")
 
+    # ---- Clients (init once per container) ----
+    api = FastAPI(title="SpineXR AI API", version="1.0")
+    model = YOLO(WEIGHTS_PATH)
+    s3 = boto3.client("s3", region_name=AWS_REGION)
+
+    # Initialize Pinecone index lazily
+    pinecone_index = None
+    if PINECONE_API_KEY:
+        pc = Pinecone(api_key=PINECONE_API_KEY)
+        if PINECONE_INDEX_NAME not in pc.list_indexes().names():
+            pc.create_index(
+                name=PINECONE_INDEX_NAME,
+                dimension=14,  # NUM_CLASSES * 2 (class hist + conf hist)
+                metric="cosine",
+                spec=ServerlessSpec(cloud="aws", region="us-east-1"),
+            )
+        pinecone_index = pc.Index(PINECONE_INDEX_NAME)
+
+    # ---- Auth ----
+    def verify_token(authorization: str):
+        if AI_SERVICE_TOKEN and authorization != f"Bearer {AI_SERVICE_TOKEN}":
+            raise HTTPException(status_code=401, detail="Unauthorized")
+
+    # ---- Request schema ----
+    class PredictRequest(BaseModel):
+        run_id: str
+        s3_key: str
+        callback_url: str
+        callback_error_url: str
+
+    # ---- Routes ----
     @api.get("/health")
     async def health():
-        return {"status": "ok", "model_loaded": True}
-
-    @api.post("/predict")
-    async def predict(file: UploadFile = File(...)):
-        import cv2
-        import numpy as np
-
-        content = await file.read()
-        start = time.perf_counter()
-
-        nparr = np.frombuffer(content, np.uint8)
-        image = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
-        results = model.predict(image, conf=0.25, iou=0.45, verbose=False)
-
-        detections = []
-        for result in results:
-            for box in result.boxes:
-                detections.append({
-                    "class_id": int(box.cls[0]),
-                    "class_name": model.names[int(box.cls[0])],
-                    "confidence": float(box.conf[0]),
-                    "bbox": box.xyxy[0].tolist(),
-                })
-
-        elapsed_ms = (time.perf_counter() - start) * 1000
         return {
-            "num_detections": len(detections),
-            "detections": detections,
-            "processing_time_ms": round(elapsed_ms, 2),
+            "status": "ok",
+            "model_loaded": True,
+            "pinecone_enabled": pinecone_index is not None,
         }
+
+    @api.post("/predict", status_code=202)
+    async def predict(
+        req: PredictRequest,
+        background_tasks: BackgroundTasks,
+        authorization: str = Header(default=""),
+    ):
+        """Dispatch inference job — returns 202 immediately, posts result to callback."""
+        verify_token(authorization)
+        background_tasks.add_task(_run_inference, req)
+        return {"status": "accepted", "run_id": req.run_id}
+
+    # ---- Background worker ----
+    def _run_inference(req: PredictRequest):
+        start = time.perf_counter()
+        try:
+            # 1. Download image from S3
+            obj = s3.get_object(Bucket=S3_BUCKET, Key=req.s3_key)
+            image_bytes = obj["Body"].read()
+
+            nparr = np.frombuffer(image_bytes, np.uint8)
+            image = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
+            if image is None:
+                raise ValueError(f"Failed to decode image from s3://{S3_BUCKET}/{req.s3_key}")
+
+            h, w = image.shape[:2]
+
+            # 2. YOLO inference
+            results = model.predict(image, conf=0.25, iou=0.45, verbose=False)
+            detections = []
+            class_hist = np.zeros(7)
+            conf_hist = np.zeros(7)
+            for result in results:
+                for box in result.boxes:
+                    cls_id = int(box.cls[0])
+                    conf = float(box.conf[0])
+                    x1, y1, x2, y2 = box.xyxy[0].tolist()
+                    detections.append({
+                        "label": model.names[cls_id],
+                        "confidence": conf,
+                        "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
+                    })
+                    class_hist[cls_id] += 1
+                    conf_hist[cls_id] = max(conf_hist[cls_id], conf)
+
+            elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
+
+            result_json = {
+                "model_version": "yolov8m-spinexr-v0.1",
+                "inference_time_ms": elapsed_ms,
+                "image_width": w,
+                "image_height": h,
+                "detections": detections,
+            }
+
+            # 3. Upsert embedding to Pinecone (best-effort, doesn't block callback)
+            if pinecone_index is not None:
+                try:
+                    embedding = np.concatenate([class_hist, conf_hist]).tolist()
+                    pinecone_index.upsert(vectors=[{
+                        "id": req.run_id,
+                        "values": embedding,
+                        "metadata": {
+                            "s3_key": req.s3_key,
+                            "num_detections": len(detections),
+                        },
+                    }])
+                except Exception as e:
+                    print(f"[pinecone] upsert failed: {e}")
+
+            # 4. POST success callback
+            _post_callback(req.callback_url, result_json)
+
+        except Exception as e:
+            print(f"[inference] failed for run {req.run_id}: {e}")
+            _post_callback(req.callback_error_url, {"error": str(e)})
+
+    def _post_callback(url: str, payload: dict):
+        headers = {}
+        if BACKEND_CALLBACK_TOKEN:
+            headers["Authorization"] = f"Bearer {BACKEND_CALLBACK_TOKEN}"
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                client.post(url, json=payload, headers=headers)
+        except Exception as e:
+            print(f"[callback] failed to POST {url}: {e}")
 
     return api
 

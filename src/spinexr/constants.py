@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import yaml
+
 # ---------------------------------------------------------------------------
 # Paths (relative to project root)
 # ---------------------------------------------------------------------------
@@ -43,7 +45,20 @@ JPEG_QUALITY: int = 95
 # Dataset split
 # ---------------------------------------------------------------------------
 VAL_FRACTION: float = 0.2
-RANDOM_SEED: int = 42
+
+
+def _load_seed_from_train_config() -> int:
+    """Read seed from configs/train.yaml so RANDOM_SEED stays in sync with training."""
+    train_config = CONFIGS_DIR / "train.yaml"
+    if train_config.exists():
+        with open(train_config) as f:
+            config = yaml.safe_load(f) or {}
+        if "seed" in config:
+            return int(config["seed"])
+    return 42  # fallback when config is missing or has no seed key
+
+
+RANDOM_SEED: int = _load_seed_from_train_config()
 
 # ---------------------------------------------------------------------------
 # Week 1 prototyping

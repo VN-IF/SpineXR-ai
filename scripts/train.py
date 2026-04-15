@@ -10,10 +10,21 @@ Usage:
 from pathlib import Path
 
 import typer
+import yaml
 
-from spinexr.constants import CONFIGS_DIR
+from spinexr.constants import CONFIGS_DIR, RANDOM_SEED
+from spinexr.utils import set_seed
 
 app = typer.Typer()
+
+
+def _load_seed(config_path: Path) -> int:
+    """Load seed from training config, fallback to RANDOM_SEED constant."""
+    if config_path.exists():
+        with open(config_path) as f:
+            config = yaml.safe_load(f) or {}
+        return int(config.get("seed", RANDOM_SEED))
+    return RANDOM_SEED
 
 
 @app.command()
@@ -23,6 +34,10 @@ def main(
     resume: bool = typer.Option(False, help="Resume from last checkpoint"),
 ) -> None:
     """Train YOLOv8 for spine X-ray abnormality detection."""
+    seed = _load_seed(config)
+    set_seed(seed)
+    typer.echo(f"🌱 Random seed set to {seed}")
+
     if prototype:
         typer.echo("🚀 Prototype mode: YOLOv8n, 50 epochs")
         from spinexr.training.train import train_prototype

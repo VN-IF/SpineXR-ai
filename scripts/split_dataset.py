@@ -5,21 +5,35 @@ Usage:
     python scripts/split_dataset.py
 """
 
+import yaml
 import typer
 import pandas as pd
 
-from spinexr.constants import INTERIM_DIR, PROCESSED_DIR
+from spinexr.constants import CONFIGS_DIR, INTERIM_DIR, PROCESSED_DIR, RANDOM_SEED
 from spinexr.data.splitter import split_train_val
 
 app = typer.Typer()
 
 
+def _default_seed() -> int:
+    """Load seed from configs/train.yaml, fallback to RANDOM_SEED constant."""
+    train_config = CONFIGS_DIR / "train.yaml"
+    if train_config.exists():
+        with open(train_config) as f:
+            config = yaml.safe_load(f) or {}
+        return int(config.get("seed", RANDOM_SEED))
+    return RANDOM_SEED
+
+
 @app.command()
 def main(
     val_fraction: float = typer.Option(0.2, help="Validation set fraction"),
-    seed: int = typer.Option(42, help="Random seed"),
+    seed: int = typer.Option(None, help="Random seed (defaults to seed from configs/train.yaml)"),
 ) -> None:
     """Split train images into train/val by study_id."""
+    if seed is None:
+        seed = _default_seed()
+
     # Load consensus annotations
     consensus_path = INTERIM_DIR / "annotations_consensus_train.csv"
     if not consensus_path.exists():

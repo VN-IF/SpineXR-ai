@@ -1,0 +1,152 @@
+"""Convert DICOM files to CLAHE-enhanced JPG images.
+
+Handles:
+- VOI LUT application (proper windowing for 12/16-bit DICOM)
+- MONOCHROME1 inversion (dark bone on white -> white bone on dark)
+- CLAHE contrast enhancement (makes osteophytes and disc narrowing visible)
+- Aspect-ratio-preserving resize to target size
+- Metadata extraction (original dimensions needed for YOLO label normalization)
+"""
+
+import csv
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pydicom
+from pydicom.pixel_data_handlers.util import apply_voi_lut
+from tqdm import tqdm
+
+from spinexr.constants import (
+    CLAHE_CLIP_LIMIT,
+    CLAHE_TILE_GRID,
+    DEFAULT_IMAGE_SIZE,
+    JPEG_QUALITY,
+)
+
+
+def read_dicom_as_array(dicom_path: Path) -> np.ndarray:
+    """Read a DICOM file and return a normalized uint8 array.
+
+    Steps:
+    1. Apply VOI LUT for proper windowing
+    2. Handle MONOCHROME1 (invert if needed)
+    3. Normalize to [0, 255] uint8
+    """
+    ds = pydicom.dcmread(dicom_path)
+    pixel_array = apply_voi_lut(ds.pixel_array, ds).astype(np.float64)
+
+    # MONOCHROME1: higher values = darker (inverted from standard display)
+    if getattr(ds, "PhotometricInterpretation", "MONOCHROME2") == "MONOCHROME1":
+        pixel_array = pixel_array.max() - pixel_array
+
+    # Normalize to [0, 255]
+    pmin, pmax = pixel_array.min(), pixel_array.max()
+    if pmax > pmin:
+        pixel_array = (pixel_array - pmin) / (pmax - pmin) * 255.0
+    else:
+        pixel_array = np.zeros_like(pixel_array)
+
+    return pixel_array.astype(np.uint8)
+
+
+def apply_clahe(image: np.ndarray, clip_limit: float, tile_grid: tuple[int, int]) -> np.ndarray:
+    """Apply Contrast Limited Adaptive Histogram Equalization."""
+    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid)
+    return clahe.apply(image)
+
+
+def resize_longest_side(image: np.ndarray, target_size: int) -> np.ndarray:
+    """Resize image so the longest side equals target_size, preserving aspect ratio."""
+    h, w = image.shape[:2]
+    if max(h, w) <= target_size:
+        return image
+
+    if h >= w:
+        new_h = target_size
+        new_w = int(w * target_size / h)
+    else:
+        new_w = target_size
+        new_h = int(h * target_size / w)
+
+    return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+
+def convert_single_dicom(
+    dicom_path: Path,
+    output_path: Path,
+    target_size: int = DEFAULT_IMAGE_SIZE,
+    clip_limit: float = CLAHE_CLIP_LIMIT,
+    tile_grid: tuple[int, int] = CLAHE_TILE_GRID,
+    quality: int = JPEG_QUALITY,
+) -> tuple[int, int, int, int]:
+    """Convert a single DICOM to CLAHE-enhanced JPG.
+
+    Returns:
+        (orig_width, orig_height, new_width, new_height)
+    """
+    image = read_dicom_as_array(dicom_path)
+    orig_h, orig_w = image.shape[:2]
+
+    image = apply_clahe(image, clip_limit, tile_grid)
+    image = resize_longest_side(image, target_size)
+    new_h, new_w = image.shape[:2]
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(output_path), image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+
+    return orig_w, orig_h, new_w, new_h
+
+
+def convert_directory(
+    input_dir: Path,
+    output_dir: Path,
+    metadata_path: Path,
+    target_size: int = DEFAULT_IMAGE_SIZE,
+    n_samples: int | None = None,
+) -> None:
+    """Convert all DICOM files in a directory to JPG.
+
+    Args:
+        input_dir: Directory containing .dicom files.
+        output_dir: Directory to save .jpg files.
+        metadata_path: Path to save metadata CSV (image dimensions).
+        target_size: Target size for longest side.
+        n_samples: If set, only convert first N files (for prototyping).
+    """
+    dicom_files = sorted(input_dir.glob("*.dicom"))
+    if not dicom_files:
+        print(f"No .dicom files found in {input_dir}")
+        return
+
+    if n_samples is not None:
+        dicom_files = dicom_files[:n_samples]
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    metadata_path.parent.mkdir(parents=True, exist_ok=True)
+
+    errors: list[tuple[str, str]] = []
+
+    with open(metadata_path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["image_id", "orig_width", "orig_height", "new_width", "new_height"])
+
+        for dicom_path in tqdm(dicom_files, desc=f"Converting {input_dir.name}"):
+            image_id = dicom_path.stem
+            output_path = output_dir / f"{image_id}.jpg"
+
+            try:
+                dims = convert_single_dicom(dicom_path, output_path, target_size)
+                writer.writerow([image_id, *dims])
+            except Exception as e:
+                errors.append((image_id, str(e)))
+                continue
+
+    if errors:
+        print(f"\n⚠ {len(errors)} errors during conversion:")
+        for image_id, err in errors[:10]:
+            print(f"  {image_id}: {err}")
+        if len(errors) > 10:
+            print(f"  ... and {len(errors) - 10} more")
+    else:
+        print(f"✓ All {len(dicom_files)} files converted successfully")
