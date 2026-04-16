@@ -9,6 +9,9 @@ Handles:
 """
 
 import csv
+import os
+from functools import partial
+from multiprocessing import Pool
 from pathlib import Path
 
 import cv2
@@ -98,14 +101,33 @@ def convert_single_dicom(
     return orig_w, orig_h, new_w, new_h
 
 
+def _convert_worker(
+    dicom_path: Path,
+    output_dir: Path,
+    target_size: int,
+) -> tuple[str, tuple[int, int, int, int] | None, str | None]:
+    """Worker for multiprocessing. Returns (image_id, dims, error_message)."""
+    image_id = dicom_path.stem
+    output_path = output_dir / f"{image_id}.jpg"
+    try:
+        dims = convert_single_dicom(dicom_path, output_path, target_size)
+        return image_id, dims, None
+    except Exception as e:
+        return image_id, None, str(e)
+
+
 def convert_directory(
     input_dir: Path,
     output_dir: Path,
     metadata_path: Path,
     target_size: int = DEFAULT_IMAGE_SIZE,
     n_samples: int | None = None,
+    workers: int | None = None,
 ) -> None:
     """Convert all DICOM files in a directory to JPG.
+
+    Uses a process pool with order-preserving imap so the resulting JPG bytes
+    and metadata CSV row order are bit-identical to a sequential run.
 
     Args:
         input_dir: Directory containing .dicom files.
@@ -113,6 +135,7 @@ def convert_directory(
         metadata_path: Path to save metadata CSV (image dimensions).
         target_size: Target size for longest side.
         n_samples: If set, only convert first N files (for prototyping).
+        workers: Number of parallel processes. None = os.cpu_count(), 1 = sequential.
     """
     dicom_files = sorted(input_dir.glob("*.dicom"))
     if not dicom_files:
@@ -125,22 +148,35 @@ def convert_directory(
     output_dir.mkdir(parents=True, exist_ok=True)
     metadata_path.parent.mkdir(parents=True, exist_ok=True)
 
+    n_workers = workers if workers is not None else (os.cpu_count() or 1)
+    n_workers = max(1, min(n_workers, len(dicom_files)))
+
     errors: list[tuple[str, str]] = []
+
+    worker = partial(_convert_worker, output_dir=output_dir, target_size=target_size)
+    chunksize = max(1, len(dicom_files) // (n_workers * 16))
 
     with open(metadata_path, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["image_id", "orig_width", "orig_height", "new_width", "new_height"])
 
-        for dicom_path in tqdm(dicom_files, desc=f"Converting {input_dir.name}"):
-            image_id = dicom_path.stem
-            output_path = output_dir / f"{image_id}.jpg"
+        desc = f"Converting {input_dir.name} ({n_workers} workers)"
+        if n_workers == 1:
+            results_iter = (worker(p) for p in dicom_files)
+        else:
+            pool = Pool(processes=n_workers)
+            results_iter = pool.imap(worker, dicom_files, chunksize=chunksize)
 
-            try:
-                dims = convert_single_dicom(dicom_path, output_path, target_size)
-                writer.writerow([image_id, *dims])
-            except Exception as e:
-                errors.append((image_id, str(e)))
-                continue
+        try:
+            for image_id, dims, error in tqdm(results_iter, total=len(dicom_files), desc=desc):
+                if error is not None:
+                    errors.append((image_id, error))
+                else:
+                    writer.writerow([image_id, *dims])
+        finally:
+            if n_workers > 1:
+                pool.close()
+                pool.join()
 
     if errors:
         print(f"\n⚠ {len(errors)} errors during conversion:")
