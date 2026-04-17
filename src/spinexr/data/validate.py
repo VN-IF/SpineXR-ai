@@ -15,8 +15,20 @@ from pathlib import Path
 from spinexr.constants import CLASS_NAMES, NUM_CLASSES
 
 
-def validate_split(images_dir: Path, labels_dir: Path, split_name: str) -> bool:
+def validate_split(
+    images_dir: Path,
+    labels_dir: Path,
+    split_name: str,
+    labels_required: bool = True,
+) -> bool:
     """Validate a single split (train/val/test).
+
+    Args:
+        images_dir: Directory containing .jpg images.
+        labels_dir: Directory containing .txt YOLO labels.
+        split_name: Name of the split (for reporting).
+        labels_required: If False, missing labels are allowed (e.g. VinDr test
+            split, whose ground truth is intentionally withheld).
 
     Returns:
         True if all checks pass, False otherwise.
@@ -27,10 +39,11 @@ def validate_split(images_dir: Path, labels_dir: Path, split_name: str) -> bool:
     image_files = {p.stem for p in images_dir.glob("*.jpg")}
     label_files = {p.stem for p in labels_dir.glob("*.txt")}
 
-    # Check 1: Every image has a label
-    missing_labels = image_files - label_files
-    if missing_labels:
-        errors.append(f"{len(missing_labels)} images without label files")
+    # Check 1: Every image has a label (skipped for label-less splits)
+    if labels_required:
+        missing_labels = image_files - label_files
+        if missing_labels:
+            errors.append(f"{len(missing_labels)} images without label files")
 
     # Check 2: Every label has an image
     orphan_labels = label_files - image_files
@@ -72,7 +85,9 @@ def validate_split(images_dir: Path, labels_dir: Path, split_name: str) -> bool:
 
             # Degenerate bbox check
             if w < 1e-6 or h < 1e-6:
-                warnings.append(f"{label_path.name}:{line_num} - Degenerate bbox (w={w:.6f}, h={h:.6f})")
+                warnings.append(
+                    f"{label_path.name}:{line_num} - Degenerate bbox (w={w:.6f}, h={h:.6f})"
+                )
 
             class_counts[class_id] += 1
             total_bboxes += 1
@@ -86,7 +101,7 @@ def validate_split(images_dir: Path, labels_dir: Path, split_name: str) -> bool:
     print(f"Total bboxes: {total_bboxes}")
 
     if class_counts:
-        print(f"\nClass distribution:")
+        print("\nClass distribution:")
         for cls_id in sorted(class_counts.keys()):
             name = CLASS_NAMES[cls_id] if cls_id < len(CLASS_NAMES) else f"unknown_{cls_id}"
             count = class_counts[cls_id]
@@ -106,12 +121,16 @@ def validate_split(images_dir: Path, labels_dir: Path, split_name: str) -> bool:
             print(f"  ... and {len(errors) - 10} more")
         return False
 
-    print(f"\n✓ All checks passed!")
+    print("\n✓ All checks passed!")
     return True
 
 
 def validate_dataset(processed_dir: Path) -> bool:
-    """Validate the entire processed dataset."""
+    """Validate the entire processed dataset.
+
+    The VinDr-SpineXR test split has no ground-truth labels (withheld by the
+    benchmark), so missing labels there are not treated as errors.
+    """
     all_pass = True
     for split_name in ["train", "val", "test"]:
         images_dir = processed_dir / "images" / split_name
@@ -119,6 +138,7 @@ def validate_dataset(processed_dir: Path) -> bool:
         if not images_dir.exists():
             print(f"Skipping {split_name} (not found)")
             continue
-        if not validate_split(images_dir, labels_dir, split_name):
+        labels_required = split_name != "test"
+        if not validate_split(images_dir, labels_dir, split_name, labels_required):
             all_pass = False
     return all_pass
