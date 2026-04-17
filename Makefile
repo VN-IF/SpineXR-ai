@@ -2,8 +2,8 @@
        docker-build docker-train docker-api docker-test
 
 VENV_DIR = .venv
-PYTHON = $(VENV_DIR)/Scripts/python
-PIP = $(VENV_DIR)/Scripts/pip
+PYTHON = $(VENV_DIR)/bin/python
+PIP = $(VENV_DIR)/bin/pip
 
 # =============================================================================
 # Help
@@ -17,17 +17,17 @@ help: ## Show this help message
 # =============================================================================
 
 venv: ## Create virtual environment
-	python -m venv $(VENV_DIR)
-	$(PIP) install --upgrade pip
+	python3.11 -m venv $(VENV_DIR)
+	$(PYTHON) -m pip install --upgrade pip
 	@echo ""
 	@echo "Virtual environment created at $(VENV_DIR)/"
-	@echo "Activate it with:  source $(VENV_DIR)/Scripts/activate"
+	@echo "Activate it with:  source $(VENV_DIR)/bin/activate"
 
 setup: venv ## Create venv + install all dependencies + pre-commit hooks
 	$(PIP) install -e ".[dev,api,deploy]"
-	$(VENV_DIR)/Scripts/pre-commit install
+	$(VENV_DIR)/bin/pre-commit install
 	@echo ""
-	@echo "Setup complete! Activate venv:  source $(VENV_DIR)/Scripts/activate"
+	@echo "Setup complete! Activate venv:  source $(VENV_DIR)/bin/activate"
 
 # =============================================================================
 # Code Quality

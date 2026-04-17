@@ -20,6 +20,9 @@ def main(
     split: str = typer.Option("all", help="Which split to convert: train, test, or all"),
     n_samples: int | None = typer.Option(None, help="Limit number of files (for prototyping)"),
     target_size: int = typer.Option(DEFAULT_IMAGE_SIZE, help="Target longest side in pixels"),
+    workers: int | None = typer.Option(
+        None, help="Parallel worker processes (default: os.cpu_count(), set 1 for sequential)"
+    ),
 ) -> None:
     """Convert DICOM files to CLAHE-enhanced JPG."""
     splits = ["train", "test"] if split == "all" else [split]
@@ -38,7 +41,7 @@ def main(
         typer.echo(f"Output: {output_dir}")
         typer.echo(f"{'='*60}")
 
-        convert_directory(input_dir, output_dir, metadata_path, target_size, n_samples)
+        convert_directory(input_dir, output_dir, metadata_path, target_size, n_samples, workers)
 
     typer.echo("\n✓ DICOM conversion complete!")
 
