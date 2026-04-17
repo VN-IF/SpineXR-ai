@@ -28,15 +28,65 @@ from spinexr.constants import (
 )
 
 
+def _coerce_window_value(value: object) -> float | None:
+    """Parse a DICOM Window Center/Width value to float, tolerating malformed strings.
+
+    Some VinDr-SpineXR DICOMs store WindowCenter/WindowWidth as "32688," (string
+    with trailing comma) instead of a DS/number. Return the first parseable
+    number, or None if no numeric value can be extracted.
+    """
+    if value is None:
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, pydicom.multival.MultiValue):
+        for item in value:
+            coerced = _coerce_window_value(item)
+            if coerced is not None:
+                return coerced
+        return None
+    if isinstance(value, str):
+        for token in value.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            try:
+                return float(token)
+            except ValueError:
+                continue
+    return None
+
+
+def _sanitize_voi_tags(ds: pydicom.Dataset) -> None:
+    """Rewrite malformed WindowCenter/WindowWidth so apply_voi_lut can parse them.
+
+    Drops the tags entirely if they cannot be coerced to a finite positive
+    width, which lets apply_voi_lut skip windowing instead of crashing.
+    """
+    wc = _coerce_window_value(ds.get("WindowCenter"))
+    ww = _coerce_window_value(ds.get("WindowWidth"))
+
+    # Width must be >= 1 for VOI LUT to be meaningful.
+    if wc is None or ww is None or ww < 1:
+        for tag in ("WindowCenter", "WindowWidth", "VOILUTFunction"):
+            if tag in ds:
+                del ds[tag]
+        return
+
+    ds.WindowCenter = wc
+    ds.WindowWidth = ww
+
+
 def read_dicom_as_array(dicom_path: Path) -> np.ndarray:
     """Read a DICOM file and return a normalized uint8 array.
 
     Steps:
-    1. Apply VOI LUT for proper windowing
+    1. Apply VOI LUT for proper windowing (with sanitized window tags)
     2. Handle MONOCHROME1 (invert if needed)
     3. Normalize to [0, 255] uint8
     """
     ds = pydicom.dcmread(dicom_path)
+    _sanitize_voi_tags(ds)
     pixel_array = apply_voi_lut(ds.pixel_array, ds).astype(np.float64)
 
     # MONOCHROME1: higher values = darker (inverted from standard display)
