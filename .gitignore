@@ -3,8 +3,10 @@
 # =============================================================================
 
 # === MEDICAL DATA (CRITICAL - PhysioNet Restricted License) ===
-# /data/ = only ignore root-level data/ (NOT src/spinexr/data/)
-/data/
+# /data/* (not /data/) so we can re-include /data/README.md.
+# Only ignores root-level data/, NOT src/spinexr/data/.
+/data/*
+!/data/README.md
 *.dicom
 *.dcm
 *.nii
