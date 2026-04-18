@@ -44,6 +44,9 @@ test: ## Run tests
 # Data Pipeline
 # =============================================================================
 
+verify: ## Verify SHA256 checksums of data/raw/ against SHA256SUMS.txt
+	$(PYTHON) scripts/verify_checksums.py
+
 organize: ## Move raw data into data/raw/ structure
 	$(PYTHON) scripts/organize_raw_data.py
 
