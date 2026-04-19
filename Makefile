@@ -1,4 +1,4 @@
-.PHONY: setup venv lint test data train deploy clean help \
+.PHONY: setup venv lint test data train deploy clean clean-venv reset help \
        docker-build docker-train docker-api docker-test
 
 VENV_DIR = .venv
@@ -96,3 +96,8 @@ docker-test: ## Run tests in Docker
 
 clean: ## Remove interim and processed data (keeps raw)
 	rm -rf data/interim data/processed runs
+
+clean-venv: ## Remove .venv (chain with setup: make clean-venv setup)
+	rm -rf $(VENV_DIR)
+
+reset: clean clean-venv ## Full wipe: venv + interim + processed + runs (keeps raw)
