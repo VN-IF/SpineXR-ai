@@ -12,6 +12,8 @@ Checks:
 from collections import Counter
 from pathlib import Path
 
+from tqdm import tqdm
+
 from spinexr.constants import CLASS_NAMES, NUM_CLASSES
 
 
@@ -55,7 +57,8 @@ def validate_split(
     empty_labels = 0
     total_bboxes = 0
 
-    for label_path in labels_dir.glob("*.txt"):
+    label_paths = sorted(labels_dir.glob("*.txt"))
+    for label_path in tqdm(label_paths, desc=f"Checking {split_name}", unit="file"):
         content = label_path.read_text().strip()
         if not content:
             empty_labels += 1

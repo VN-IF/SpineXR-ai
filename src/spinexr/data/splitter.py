@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import StratifiedShuffleSplit
+from tqdm import tqdm
 
 from spinexr.constants import RANDOM_SEED, VAL_FRACTION
 from spinexr.utils import set_seed
@@ -33,11 +34,7 @@ def get_study_primary_label(annotations: pd.DataFrame) -> pd.DataFrame:
     annotations = annotations.copy()
     annotations["severity"] = annotations["lesion_type"].map(SEVERITY_RANK).fillna(0)
 
-    study_labels = (
-        annotations.groupby("study_id")["severity"]
-        .max()
-        .reset_index()
-    )
+    study_labels = annotations.groupby("study_id")["severity"].max().reset_index()
     # Map back to label name
     rank_to_label = {v: k for k, v in SEVERITY_RANK.items()}
     study_labels["primary_label"] = study_labels["severity"].map(rank_to_label)
@@ -93,7 +90,12 @@ def split_train_val(
     val_images = [img for img, study in image_to_study.items() if study in val_studies]
 
     # Copy/link files to processed directory
-    stats = {"train_images": 0, "val_images": 0, "train_studies": len(train_studies), "val_studies": len(val_studies)}
+    stats = {
+        "train_images": 0,
+        "val_images": 0,
+        "train_studies": len(train_studies),
+        "val_studies": len(val_studies),
+    }
 
     for split_name, image_list in [("train", train_images), ("val", val_images)]:
         img_out = output_dir / "images" / split_name
@@ -101,7 +103,7 @@ def split_train_val(
         img_out.mkdir(parents=True, exist_ok=True)
         lbl_out.mkdir(parents=True, exist_ok=True)
 
-        for image_id in image_list:
+        for image_id in tqdm(image_list, desc=f"Copying {split_name}", unit="file"):
             # Copy image
             src_img = images_dir / f"{image_id}.jpg"
             dst_img = img_out / f"{image_id}.jpg"
@@ -128,7 +130,7 @@ def split_train_val(
     splits_path = output_dir / "splits.json"
     splits_path.write_text(json.dumps(split_info, indent=2))
 
-    print(f"✓ Split complete:")
+    print("✓ Split complete:")
     print(f"  Train: {stats['train_images']} images ({stats['train_studies']} studies)")
     print(f"  Val:   {stats['val_images']} images ({stats['val_studies']} studies)")
     print(f"  Saved mapping to {splits_path}")

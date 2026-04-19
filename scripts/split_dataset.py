@@ -5,9 +5,12 @@ Usage:
     python scripts/split_dataset.py
 """
 
-import yaml
-import typer
+import shutil
+
 import pandas as pd
+import typer
+import yaml
+from tqdm import tqdm
 
 from spinexr.constants import CONFIGS_DIR, INTERIM_DIR, PROCESSED_DIR, RANDOM_SEED
 from spinexr.data.splitter import split_train_val
@@ -52,15 +55,14 @@ def main(
     split_train_val(annotations, images_dir, labels_dir, PROCESSED_DIR, val_fraction, seed)
 
     # Also copy test set to processed
-    import shutil
     test_img_src = INTERIM_DIR / "images" / "test"
     test_img_dst = PROCESSED_DIR / "images" / "test"
     if test_img_src.exists() and not any(test_img_dst.glob("*.jpg")):
-        typer.echo("\nCopying test images to processed/ ...")
         test_img_dst.mkdir(parents=True, exist_ok=True)
-        for f in test_img_src.glob("*.jpg"):
+        test_files = sorted(test_img_src.glob("*.jpg"))
+        for f in tqdm(test_files, desc="Copying test", unit="file"):
             shutil.copy2(str(f), str(test_img_dst / f.name))
-        typer.echo(f"  Copied {len(list(test_img_dst.glob('*.jpg')))} test images")
+        typer.echo(f"  Copied {len(test_files)} test images")
 
     typer.echo("\n✓ Dataset split complete!")
 
