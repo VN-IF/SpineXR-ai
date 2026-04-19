@@ -45,13 +45,13 @@ test: ## Run tests
 # =============================================================================
 
 verify: ## Verify SHA256 checksums of data/raw/ against SHA256SUMS.txt
-	$(PYTHON) scripts/verify_checksums.py
+	$(PYTHON) scripts/verify_checksums.py --workers 4
 
 organize: ## Move raw data into data/raw/ structure
 	$(PYTHON) scripts/organize_raw_data.py
 
 convert: ## Convert DICOM files to JPG with CLAHE
-	$(PYTHON) scripts/convert_dicoms.py
+	$(PYTHON) scripts/convert_dicoms.py --workers 4
 
 labels: ## Generate YOLO labels from VinDr annotations
 	$(PYTHON) scripts/prepare_labels.py
