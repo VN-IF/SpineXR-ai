@@ -1,6 +1,8 @@
 # SpineXR YOLOv8 Dataset Configuration
 # Reference: https://docs.ultralytics.com/datasets/detect/
 
+dataset_version: "1.0.0"  # VinDr-SpineXR — see data/README.md & docs/data_download.md
+
 path: ../data/processed
 train: images/train
 val: images/val
