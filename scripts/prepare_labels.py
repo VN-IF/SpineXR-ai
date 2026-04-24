@@ -8,8 +8,8 @@ Usage:
     python scripts/prepare_labels.py --split train
 """
 
-import typer
 import pandas as pd
+import typer
 
 from spinexr.constants import INTERIM_DIR, RAW_DIR
 from spinexr.data.annotation_parser import generate_yolo_labels
@@ -33,8 +33,8 @@ def main(
     df = pd.read_csv(csv_path)
     typer.echo(f"  {len(df)} raw annotations for {df['image_id'].nunique()} images")
 
-    # Merge multi-radiologist annotations
-    typer.echo("\nMerging radiologist annotations (union strategy) ...")
+    # Normalize per-image annotations (each VinDr image has exactly one rad_id)
+    typer.echo("\nNormalizing annotations (dedupe bboxes, collapse No-finding) ...")
     consensus = merge_annotations(df)
 
     # Save consensus for reference

@@ -4,7 +4,7 @@ This document captures the exploration of the data preprocessing pipeline (`make
 
 `make data` = `organize → convert → labels → split → validate`
 
-**Input:** VinDr-SpineXR 37GB (DICOM + CSV annotations from 3 radiologists).
+**Input:** VinDr-SpineXR 37GB (DICOM + CSV annotations). A panel of 3 radiologists (rad1/rad2/rad3) labeled the dataset, but they **split the workload** — every image in the CSVs has exactly **one** rad_id. There is no per-image cross-validation.
 **Output:** dataset at `data/processed/` ready for YOLOv8.
 
 ---
@@ -83,7 +83,7 @@ Headless skips GUI libraries → smaller Docker images, and the API server doesn
 
 ### What it does
 
-Converts annotation CSVs (3 radiologists, pixel coords) into YOLO label files (one `.txt` per image, normalized coords).
+Converts the annotation CSVs (pixel coords) into YOLO label files (one `.txt` per image, normalized coords).
 
 ### Data flow
 
@@ -99,32 +99,27 @@ class_id x_center y_center width height
 ```
 (all normalized to [0,1])
 
-### Q: Why merge 3 radiologists?
+### Q: Why "consensus" if each image has only one rad?
 
-VinDr is labeled by 3 independent doctors. The same image may have 3 different bboxes for the same lesion, or 1 doctor sees a disease that the other 2 don't. We must **merge into a single ground truth** to train.
+Empirical check on the VinDr-SpineXR CSVs:
 
-### Consensus strategies
+- Train: 8389/8389 images have exactly one `rad_id`
+- Test: 2077/2077 images have exactly one `rad_id`
+- No image has both "No finding" rows and lesion rows
 
-**UNION for lesion bboxes** ([consensus.py](../src/spinexr/data/consensus.py))
+So there is no inter-rater agreement to resolve — the 3 radiologists each annotated a disjoint portion of the dataset. The function historically named `merge_annotations` still runs, but its job is **normalization**, not consensus:
 
-- Combine all bboxes from the 3 radiologists
-- Deduplicate identical bboxes (same coordinates and class)
-- Result: every lesion marked by **at least 1 radiologist** enters ground truth
+1. Drop the `rad_id` column (unused downstream).
+2. Deduplicate identical bbox rows (defensive; should be 0 in practice).
+3. Collapse each normal image into one `No finding` row.
 
-**Majority vote for "No finding"**
+### Medical priority note
 
-- An image is labeled `No finding` only when **≥2 out of 3** radiologists agree
-- Avoids a case where 1 doctor misses a rare lesion
+Even though no inter-rater merging happens, the **ground truth** is still UNION-shaped in the sense that every bbox the rad drew enters the training set. That keeps recall high — the screening priority for this kind of dataset. No filter or threshold removes weak annotations.
 
-### Why UNION instead of intersection?
+### If future data has multiple rads per image
 
-**Medical priority: recall > precision.** Missing disease (false negative) is more dangerous than a false alarm (false positive). UNION maximizes recall — the model learns to flag everything any doctor suspected.
-
-Intersection would keep only lesions where all 3 doctors agree → lose hard cases seen by just 1–2 doctors → dataset biased toward easy cases.
-
-### Why majority vote for "No finding"?
-
-A single radiologist may miss subtle signs. Requiring confirmation by at least 2 doctors ensures this is truly a "clean" image — avoiding label noise.
+The current code defensively deduplicates bboxes, so a future multi-rater CSV would still produce a valid union. But the module docstring and tests would need to be revisited to decide on a real consensus rule (IoU-based merging, majority vote, etc.). Today's logic is explicitly a no-op for the 1-rad-per-image shape of VinDr-SpineXR v1.0.0.
 
 ---
 
@@ -274,7 +269,7 @@ The class distribution also surfaces imbalance (e.g. `Vertebral collapse` at onl
 │  └─ test_images/*.dicom          │
 └──────┬───────────────────────────┘
        │ make convert  (DICOM + VOI LUT + CLAHE → JPG)
-       │ make labels   (merge 3 rads: UNION + majority vote)
+       │ make labels   (normalize annotations: dedupe bboxes, collapse No-finding)
        ▼
 ┌──────────────────────────────────┐
 │ data/interim/                    │
@@ -302,5 +297,5 @@ The class distribution also surfaces imbalance (e.g. `Vertebral collapse` at onl
 2. **Idempotent** — each target can be re-run safely (checks whether output exists → skip).
 3. **Fail fast** — validate before training to avoid wasting GPU time.
 4. **Reproducibility** — fixed seed + save materialized output (`splits.json`).
-5. **Medical priority** — recall > precision (UNION instead of intersection), split by patient to prevent leakage.
+5. **Medical priority** — recall > precision (every annotated bbox enters training), split by patient to prevent leakage.
 6. **Separation of concerns** — organize (I/O), convert (image processing), labels (annotation parsing), split (sampling), validate (sanity check) — one responsibility per step, easy to debug/swap.

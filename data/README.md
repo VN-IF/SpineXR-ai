@@ -4,7 +4,7 @@ This directory holds the VinDr-SpineXR dataset at three processing tiers. **None
 
 ## Source
 
-- **Dataset**: VinDr-SpineXR v1.0.0 — a chest X-ray dataset for vertebral abnormality detection, labeled by 3 radiologists.
+- **Dataset**: VinDr-SpineXR v1.0.0 — a chest X-ray dataset for vertebral abnormality detection, labeled by a panel of 3 radiologists who split the workload (each image is annotated by exactly one of them, not cross-validated).
 - **Host**: PhysioNet — https://physionet.org/content/vindr-spinexr/1.0.0/
 - **Size**: ~37 GB (10,468 DICOM images + CSV annotations + PDF + license).
 - **Access**: **credentialed** — requires a PhysioNet account with a signed Data Use Agreement. Cannot be redistributed.
