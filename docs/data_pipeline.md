@@ -167,15 +167,17 @@ This is a classic pitfall in medical AI.
 
 **Why pick the most severe disease?** A study may contain multiple lesions (e.g. `Osteophytes` + `Disc space narrowing`). Stratification needs a single label → choose the most severe because that's the hard, most important class to balance.
 
-### Q: Why doesn't test have labels?
+### Q: How is the test split labeled?
 
-**VinDr-SpineXR is a benchmark dataset** — VinBigData intentionally hides test labels to:
+The VinDr-SpineXR PhysioNet release **publishes test ground truth** in `data/raw/annotations/test.csv` (3,678 lesion bboxes + 1,070 No-finding rows over 2,077 images). It is not a hidden-leaderboard benchmark — anyone with PhysioNet credential access has the labels. The pipeline therefore:
 
-- **Prevent overfitting to the test set**: if everyone has test labels, they'll tune hyperparameters against the test set → test is no longer "unseen", and published metrics become meaningless
-- **Enable fair comparison**: every team submits predictions → a server grades against hidden ground truth
-- This is standard for competitions (Kaggle, MICCAI challenges)
+- Runs `prepare_labels.py` for both `train` and `test` (`--split all` is the default)
+- Copies test labels into `data/processed/labels/test/` alongside images
+- Validates the test split with the same checks as train/val
 
-In this project, test is only used for **submitting predictions** or **qualitative checks** (visually inspecting whether bboxes look reasonable). Metrics (mAP, precision/recall) can only be measured on val.
+This means we can compute mAP/precision/recall on test directly. The train/val split (val_fraction = 0.2) is for model selection during development; the held-out test set is for the final reported number.
+
+**Discipline rule:** never look at test predictions before locking the model. If you tune a hyperparameter based on test mAP, the metric stops being unbiased.
 
 ### Q: Why do we need `splits.json`?
 
