@@ -25,6 +25,7 @@ from spinexr.constants import (
     CLAHE_TILE_GRID,
     DEFAULT_IMAGE_SIZE,
     JPEG_QUALITY,
+    PROJECT_ROOT,
 )
 
 
@@ -206,9 +207,25 @@ def convert_directory(
     worker = partial(_convert_worker, output_dir=output_dir, target_size=target_size)
     chunksize = max(1, len(dicom_files) // (n_workers * 16))
 
+    def _rel(path: Path) -> str:
+        try:
+            return str(path.resolve().relative_to(PROJECT_ROOT)).replace("\\", "/")
+        except ValueError:
+            return str(path)
+
     with open(metadata_path, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["image_id", "orig_width", "orig_height", "new_width", "new_height"])
+        writer.writerow(
+            [
+                "image_id",
+                "orig_width",
+                "orig_height",
+                "new_width",
+                "new_height",
+                "dicom_path",
+                "jpg_path",
+            ]
+        )
 
         desc = f"Converting {input_dir.name} ({n_workers} workers)"
         if n_workers == 1:
@@ -217,22 +234,37 @@ def convert_directory(
             pool = Pool(processes=n_workers)
             results_iter = pool.imap(worker, dicom_files, chunksize=chunksize)
 
+        path_index = {p.stem: p for p in dicom_files}
+
         try:
             for image_id, dims, error in tqdm(results_iter, total=len(dicom_files), desc=desc):
                 if error is not None:
                     errors.append((image_id, error))
                 else:
-                    writer.writerow([image_id, *dims])
+                    src_dicom = path_index[image_id]
+                    dst_jpg = output_dir / f"{image_id}.jpg"
+                    writer.writerow([image_id, *dims, _rel(src_dicom), _rel(dst_jpg)])
         finally:
             if n_workers > 1:
                 pool.close()
                 pool.join()
 
+    # Persist a structured error log so silent failures stop being silent.
+    error_log_path = metadata_path.with_stem(metadata_path.stem + "_errors")
     if errors:
-        print(f"\n⚠ {len(errors)} errors during conversion:")
+        with open(error_log_path, "w", newline="") as f:
+            err_writer = csv.writer(f)
+            err_writer.writerow(["image_id", "dicom_path", "error"])
+            for image_id, err in errors:
+                src = path_index.get(image_id)
+                err_writer.writerow([image_id, _rel(src) if src else "", err])
+        print(f"\n⚠ {len(errors)} errors during conversion (full log: {_rel(error_log_path)}):")
         for image_id, err in errors[:10]:
             print(f"  {image_id}: {err}")
         if len(errors) > 10:
             print(f"  ... and {len(errors) - 10} more")
     else:
+        # Wipe a stale error log from a prior run so the absence of errors is visible.
+        if error_log_path.exists():
+            error_log_path.unlink()
         print(f"✓ All {len(dicom_files)} files converted successfully")

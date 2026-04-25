@@ -58,8 +58,18 @@ Converts X-rays from the medical DICOM format to standard JPG, applying preproce
 |------|-----|
 | `data/raw/train_images/*.dicom` | `data/interim/images/train/*.jpg` |
 | `data/raw/test_images/*.dicom` | `data/interim/images/test/*.jpg` |
-| (new) | `data/interim/metadata_train.csv` — stores `(image_id, original_width, original_height)` |
-| (new) | `data/interim/metadata_test.csv` |
+| (new) | `data/interim/metadata_{train,test}.csv` — `image_id, orig_width, orig_height, new_width, new_height, dicom_path, jpg_path` |
+| (new, only if any file fails) | `data/interim/metadata_{train,test}_errors.csv` — `image_id, dicom_path, error` |
+
+### Decisions vs ticket #3 acceptance criteria
+
+| AC item | Implementation | Why |
+|---------|---------------|-----|
+| Output format = PNG | **JPG quality 95** | 10× smaller (~3GB vs ~25GB) makes training I/O bound, not disk-throughput-bound. Quality loss imperceptible on X-ray. Lossless DICOM stays in `data/raw/` for archival. |
+| Pad to 1024×1024 | **Aspect-preserving resize, no pad** | YOLOv8 dataloader letterboxes at training time with random pad ratio (better augmentation). Pre-padding wastes ~30% disk on portrait X-rays; if `imgsz` ever changes, pre-pad is wrong. |
+| `metadata.json` in `processed/` | **`metadata_*.csv` in `interim/`** | 3-tier raw/interim/processed convention. CSV is friendlier for pandas + spreadsheet review. JSON would be re-derived if a downstream stage needs it. |
+| Mapping `dicom_path → png_path` | **`dicom_path` and `jpg_path` columns in metadata CSV** | Same data, denormalized into the same row that holds image dimensions, so downstream code only opens one file. |
+| Log file errors, don't crash | **Per-row try/except + `metadata_*_errors.csv`** | Prints first 10 errors to stdout but persists every failure to a CSV (image_id, path, message) so audits and triage can see all of them. |
 
 ### Processing steps
 
