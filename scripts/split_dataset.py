@@ -37,13 +37,13 @@ def main(
     if seed is None:
         seed = _default_seed()
 
-    # Load consensus annotations
-    consensus_path = INTERIM_DIR / "annotations_consensus_train.csv"
-    if not consensus_path.exists():
-        typer.echo(f"✗ {consensus_path} not found. Run 'make labels' first.")
+    # Load normalized annotations
+    annotations_path = INTERIM_DIR / "annotations_normalized_train.csv"
+    if not annotations_path.exists():
+        typer.echo(f"✗ {annotations_path} not found. Run 'make labels' first.")
         raise typer.Exit(1)
 
-    annotations = pd.read_csv(consensus_path)
+    annotations = pd.read_csv(annotations_path)
 
     images_dir = INTERIM_DIR / "images" / "train"
     labels_dir = INTERIM_DIR / "labels" / "train"

@@ -24,7 +24,7 @@ def create_prototype_subset(
     """Create a small stratified subset for rapid prototyping.
 
     Args:
-        annotations: Consensus annotations DataFrame.
+        annotations: Normalized annotations DataFrame.
         images_dir: Directory with converted JPG images.
         labels_dir: Directory with YOLO label files.
         output_dir: Root output directory for the subset.
@@ -35,11 +35,7 @@ def create_prototype_subset(
         List of sampled image_ids.
     """
     # Get unique images with their primary label
-    image_labels = (
-        annotations.groupby("image_id")["lesion_type"]
-        .first()
-        .reset_index()
-    )
+    image_labels = annotations.groupby("image_id")["lesion_type"].first().reset_index()
 
     # Only include images that have been converted
     available = {p.stem for p in images_dir.glob("*.jpg")}
@@ -69,9 +65,11 @@ def create_prototype_subset(
         if src_img.exists() and not dst_img.exists():
             # Use copy on Windows (symlinks require elevated permissions)
             import shutil
+
             shutil.copy2(str(src_img), str(dst_img))
         if src_lbl.exists() and not dst_lbl.exists():
             import shutil
+
             shutil.copy2(str(src_lbl), str(dst_lbl))
         linked += 1
 

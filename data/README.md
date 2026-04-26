@@ -36,7 +36,7 @@ data/
 │   ├── images/{train,test}/*.jpg
 │   ├── labels/train/*.txt
 │   ├── metadata_{train,test}.csv
-│   └── annotations_consensus_train.csv
+│   └── annotations_normalized_train.csv
 │
 └── processed/    ← Final YOLOv8 layout (train / val / test split).
     ├── images/{train,val,test}/*.jpg

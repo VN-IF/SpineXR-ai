@@ -65,10 +65,10 @@ def generate_yolo_labels(
     metadata: pd.DataFrame,
     output_dir: Path,
 ) -> dict[str, int]:
-    """Generate YOLO .txt label files from consensus annotations.
+    """Generate YOLO .txt label files from normalized annotations.
 
     Args:
-        annotations: Consensus annotations DataFrame.
+        annotations: Normalized annotations DataFrame.
         metadata: Image metadata DataFrame with columns [image_id, orig_width, orig_height].
         output_dir: Directory to write .txt label files.
 

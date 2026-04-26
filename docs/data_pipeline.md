@@ -99,7 +99,7 @@ Converts the annotation CSVs (pixel coords) into YOLO label files (one `.txt` pe
 
 | From | To |
 |------|-----|
-| `data/raw/annotations/train.csv` | `data/interim/annotations_consensus_train.csv` |
+| `data/raw/annotations/train.csv` | `data/interim/annotations_normalized_train.csv` |
 | `data/interim/metadata_train.csv` | (used for normalization) |
 | (new) | `data/interim/labels/train/{image_id}.txt` |
 
@@ -109,7 +109,7 @@ class_id x_center y_center width height
 ```
 (all normalized to [0,1])
 
-### Q: Why "consensus" if each image has only one rad?
+### Q: Why normalize and not "consensus"?
 
 Empirical check on the VinDr-SpineXR CSVs:
 
@@ -117,7 +117,7 @@ Empirical check on the VinDr-SpineXR CSVs:
 - Test: 2077/2077 images have exactly one `rad_id`
 - No image has both "No finding" rows and lesion rows
 
-So there is no inter-rater agreement to resolve — the 3 radiologists each annotated a disjoint portion of the dataset. The function historically named `merge_annotations` still runs, but its job is **normalization**, not consensus:
+So there is no inter-rater agreement to resolve — the 3 radiologists each annotated a disjoint portion of the dataset. `normalize_annotations` therefore does **normalization**, not consensus:
 
 1. Drop the `rad_id` column (unused downstream).
 2. Deduplicate identical bbox rows (defensive; should be 0 in practice).
@@ -125,7 +125,7 @@ So there is no inter-rater agreement to resolve — the 3 radiologists each anno
 
 ### Medical priority note
 
-Even though no inter-rater merging happens, the **ground truth** is still UNION-shaped in the sense that every bbox the rad drew enters the training set. That keeps recall high — the screening priority for this kind of dataset. No filter or threshold removes weak annotations.
+The **ground truth** is UNION-shaped in the sense that every bbox the rad drew enters the training set. That keeps recall high — the screening priority for this kind of dataset. No filter or threshold removes weak annotations.
 
 ### If future data has multiple rads per image
 
@@ -143,7 +143,7 @@ Splits `train_images` into train + val (default 80/20), copies test unchanged in
 
 | From | To |
 |------|-----|
-| `data/interim/annotations_consensus_train.csv` | (used for splitting) |
+| `data/interim/annotations_normalized_train.csv` | (used for splitting) |
 | `data/interim/images/train/*.jpg` | `data/processed/images/{train,val}/*.jpg` |
 | `data/interim/labels/train/*.txt` | `data/processed/labels/{train,val}/*.txt` |
 | `data/interim/images/test/*.jpg` | `data/processed/images/test/*.jpg` (copied as-is) |
@@ -288,7 +288,7 @@ The class distribution also surfaces imbalance (e.g. `Vertebral collapse` at onl
 │  ├─ images/{train,test}/*.jpg    │
 │  ├─ labels/{train}/*.txt         │
 │  ├─ metadata_{train,test}.csv    │
-│  └─ annotations_consensus_*.csv  │
+│  └─ annotations_normalized_*.csv │
 └──────┬───────────────────────────┘
        │ make split  (stratified by study_id)
        ▼

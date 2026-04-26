@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate YOLO labels from VinDr-SpineXR annotations.
 
-Pipeline: Raw CSV -> Consensus normalize -> YOLO .txt files
+Pipeline: Raw CSV -> normalize -> YOLO .txt files
 
 Usage:
     python scripts/prepare_labels.py                # train + test
@@ -13,7 +13,7 @@ import typer
 
 from spinexr.constants import INTERIM_DIR, RAW_DIR
 from spinexr.data.annotation_parser import generate_yolo_labels
-from spinexr.data.consensus import merge_annotations
+from spinexr.data.normalize import normalize_annotations
 
 app = typer.Typer()
 
@@ -30,11 +30,11 @@ def _process_split(split: str) -> None:
     typer.echo(f"  {len(df)} raw annotations for {df['image_id'].nunique()} images")
 
     typer.echo("\nNormalizing annotations (dedupe bboxes, collapse No-finding) ...")
-    consensus = merge_annotations(df)
+    normalized = normalize_annotations(df)
 
-    consensus_path = INTERIM_DIR / f"annotations_consensus_{split}.csv"
-    consensus.to_csv(consensus_path, index=False)
-    typer.echo(f"  Saved consensus to {consensus_path}")
+    normalized_path = INTERIM_DIR / f"annotations_normalized_{split}.csv"
+    normalized.to_csv(normalized_path, index=False)
+    typer.echo(f"  Saved normalized annotations to {normalized_path}")
 
     metadata_path = INTERIM_DIR / f"metadata_{split}.csv"
     if not metadata_path.exists():
@@ -46,7 +46,7 @@ def _process_split(split: str) -> None:
 
     output_dir = INTERIM_DIR / "labels" / split
     typer.echo(f"\nGenerating YOLO labels -> {output_dir}")
-    generate_yolo_labels(consensus, metadata, output_dir)
+    generate_yolo_labels(normalized, metadata, output_dir)
 
 
 @app.command()

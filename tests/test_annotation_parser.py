@@ -1,9 +1,9 @@
-"""Tests for annotation parser and consensus merging."""
+"""Tests for annotation parser and annotation normalization."""
 
 import pandas as pd
 
 from spinexr.data.annotation_parser import generate_yolo_labels, vindr_to_yolo
-from spinexr.data.consensus import merge_annotations
+from spinexr.data.normalize import normalize_annotations
 
 
 class TestVindrToYolo:
@@ -66,15 +66,15 @@ class TestVindrToYolo:
             assert result.startswith(f"{expected_id} ")
 
 
-class TestConsensus:
-    def test_merge_removes_rad_id(self, sample_annotations_csv):
+class TestNormalize:
+    def test_normalize_removes_rad_id(self, sample_annotations_csv):
         df = pd.read_csv(sample_annotations_csv)
-        result = merge_annotations(df)
+        result = normalize_annotations(df)
         assert "rad_id" not in result.columns
 
     def test_no_finding_collapsed_to_one_row(self, sample_annotations_csv):
         df = pd.read_csv(sample_annotations_csv)
-        result = merge_annotations(df)
+        result = normalize_annotations(df)
         # img002 has only No-finding rows (no lesions) -> one row in output
         img002 = result[result["image_id"] == "img002"]
         assert len(img002) == 1
@@ -82,7 +82,7 @@ class TestConsensus:
 
     def test_lesion_bboxes_deduplicated(self, sample_annotations_csv):
         df = pd.read_csv(sample_annotations_csv)
-        result = merge_annotations(df)
+        result = normalize_annotations(df)
         # img001 has several lesion rows -> distinct bboxes should be kept
         img001_lesions = result[
             (result["image_id"] == "img001") & (result["lesion_type"] != "No finding")
@@ -93,11 +93,11 @@ class TestConsensus:
 class TestGenerateYoloLabels:
     def test_creates_label_files(self, tmp_dir, sample_annotations_csv, sample_metadata_csv):
         annotations = pd.read_csv(sample_annotations_csv)
-        consensus = merge_annotations(annotations)
+        normalized = normalize_annotations(annotations)
         metadata = pd.read_csv(sample_metadata_csv)
 
         output_dir = tmp_dir / "labels"
-        stats = generate_yolo_labels(consensus, metadata, output_dir)
+        stats = generate_yolo_labels(normalized, metadata, output_dir)
 
         assert stats["total"] > 0
         assert (output_dir / "img001.txt").exists()
@@ -107,11 +107,11 @@ class TestGenerateYoloLabels:
         self, tmp_dir, sample_annotations_csv, sample_metadata_csv
     ):
         annotations = pd.read_csv(sample_annotations_csv)
-        consensus = merge_annotations(annotations)
+        normalized = normalize_annotations(annotations)
         metadata = pd.read_csv(sample_metadata_csv)
 
         output_dir = tmp_dir / "labels"
-        generate_yolo_labels(consensus, metadata, output_dir)
+        generate_yolo_labels(normalized, metadata, output_dir)
 
         # img002 is "No finding" -> empty label file
         content = (output_dir / "img002.txt").read_text()
