@@ -4,7 +4,7 @@ This document captures the exploration of the data preprocessing pipeline (`make
 
 `make data` = `organize → convert → labels → split → validate`
 
-**Input:** VinDr-SpineXR 37GB (DICOM + CSV annotations from 3 radiologists).
+**Input:** VinDr-SpineXR 37GB (DICOM + CSV annotations). A panel of 3 radiologists (rad1/rad2/rad3) labeled the dataset, but they **split the workload** — every image in the CSVs has exactly **one** rad_id. There is no per-image cross-validation.
 **Output:** dataset at `data/processed/` ready for YOLOv8.
 
 ---
@@ -58,8 +58,18 @@ Converts X-rays from the medical DICOM format to standard JPG, applying preproce
 |------|-----|
 | `data/raw/train_images/*.dicom` | `data/interim/images/train/*.jpg` |
 | `data/raw/test_images/*.dicom` | `data/interim/images/test/*.jpg` |
-| (new) | `data/interim/metadata_train.csv` — stores `(image_id, original_width, original_height)` |
-| (new) | `data/interim/metadata_test.csv` |
+| (new) | `data/interim/metadata_{train,test}.csv` — `image_id, orig_width, orig_height, new_width, new_height, dicom_path, jpg_path` |
+| (new, only if any file fails) | `data/interim/metadata_{train,test}_errors.csv` — `image_id, dicom_path, error` |
+
+### Decisions vs ticket #3 acceptance criteria
+
+| AC item | Implementation | Why |
+|---------|---------------|-----|
+| Output format = PNG | **JPG quality 95** | 10× smaller (~3GB vs ~25GB) makes training I/O bound, not disk-throughput-bound. Quality loss imperceptible on X-ray. Lossless DICOM stays in `data/raw/` for archival. |
+| Pad to 1024×1024 | **Aspect-preserving resize, no pad** | YOLOv8 dataloader letterboxes at training time with random pad ratio (better augmentation). Pre-padding wastes ~30% disk on portrait X-rays; if `imgsz` ever changes, pre-pad is wrong. |
+| `metadata.json` in `processed/` | **`metadata_*.csv` in `interim/`** | 3-tier raw/interim/processed convention. CSV is friendlier for pandas + spreadsheet review. JSON would be re-derived if a downstream stage needs it. |
+| Mapping `dicom_path → png_path` | **`dicom_path` and `jpg_path` columns in metadata CSV** | Same data, denormalized into the same row that holds image dimensions, so downstream code only opens one file. |
+| Log file errors, don't crash | **Per-row try/except + `metadata_*_errors.csv`** | Prints first 10 errors to stdout but persists every failure to a CSV (image_id, path, message) so audits and triage can see all of them. |
 
 ### Processing steps
 
@@ -83,13 +93,13 @@ Headless skips GUI libraries → smaller Docker images, and the API server doesn
 
 ### What it does
 
-Converts annotation CSVs (3 radiologists, pixel coords) into YOLO label files (one `.txt` per image, normalized coords).
+Converts the annotation CSVs (pixel coords) into YOLO label files (one `.txt` per image, normalized coords).
 
 ### Data flow
 
 | From | To |
 |------|-----|
-| `data/raw/annotations/train.csv` | `data/interim/annotations_consensus_train.csv` |
+| `data/raw/annotations/train.csv` | `data/interim/annotations_normalized_train.csv` |
 | `data/interim/metadata_train.csv` | (used for normalization) |
 | (new) | `data/interim/labels/train/{image_id}.txt` |
 
@@ -99,32 +109,27 @@ class_id x_center y_center width height
 ```
 (all normalized to [0,1])
 
-### Q: Why merge 3 radiologists?
+### Q: Why normalize and not "consensus"?
 
-VinDr is labeled by 3 independent doctors. The same image may have 3 different bboxes for the same lesion, or 1 doctor sees a disease that the other 2 don't. We must **merge into a single ground truth** to train.
+Empirical check on the VinDr-SpineXR CSVs:
 
-### Consensus strategies
+- Train: 8389/8389 images have exactly one `rad_id`
+- Test: 2077/2077 images have exactly one `rad_id`
+- No image has both "No finding" rows and lesion rows
 
-**UNION for lesion bboxes** ([consensus.py](../src/spinexr/data/consensus.py))
+So there is no inter-rater agreement to resolve — the 3 radiologists each annotated a disjoint portion of the dataset. `normalize_annotations` therefore does **normalization**, not consensus:
 
-- Combine all bboxes from the 3 radiologists
-- Deduplicate identical bboxes (same coordinates and class)
-- Result: every lesion marked by **at least 1 radiologist** enters ground truth
+1. Drop the `rad_id` column (unused downstream).
+2. Deduplicate identical bbox rows (defensive; should be 0 in practice).
+3. Collapse each normal image into one `No finding` row.
 
-**Majority vote for "No finding"**
+### Medical priority note
 
-- An image is labeled `No finding` only when **≥2 out of 3** radiologists agree
-- Avoids a case where 1 doctor misses a rare lesion
+The **ground truth** is UNION-shaped in the sense that every bbox the rad drew enters the training set. That keeps recall high — the screening priority for this kind of dataset. No filter or threshold removes weak annotations.
 
-### Why UNION instead of intersection?
+### If future data has multiple rads per image
 
-**Medical priority: recall > precision.** Missing disease (false negative) is more dangerous than a false alarm (false positive). UNION maximizes recall — the model learns to flag everything any doctor suspected.
-
-Intersection would keep only lesions where all 3 doctors agree → lose hard cases seen by just 1–2 doctors → dataset biased toward easy cases.
-
-### Why majority vote for "No finding"?
-
-A single radiologist may miss subtle signs. Requiring confirmation by at least 2 doctors ensures this is truly a "clean" image — avoiding label noise.
+The current code defensively deduplicates bboxes, so a future multi-rater CSV would still produce a valid union. But the module docstring and tests would need to be revisited to decide on a real consensus rule (IoU-based merging, majority vote, etc.). Today's logic is explicitly a no-op for the 1-rad-per-image shape of VinDr-SpineXR v1.0.0.
 
 ---
 
@@ -138,7 +143,7 @@ Splits `train_images` into train + val (default 80/20), copies test unchanged in
 
 | From | To |
 |------|-----|
-| `data/interim/annotations_consensus_train.csv` | (used for splitting) |
+| `data/interim/annotations_normalized_train.csv` | (used for splitting) |
 | `data/interim/images/train/*.jpg` | `data/processed/images/{train,val}/*.jpg` |
 | `data/interim/labels/train/*.txt` | `data/processed/labels/{train,val}/*.txt` |
 | `data/interim/images/test/*.jpg` | `data/processed/images/test/*.jpg` (copied as-is) |
@@ -172,15 +177,17 @@ This is a classic pitfall in medical AI.
 
 **Why pick the most severe disease?** A study may contain multiple lesions (e.g. `Osteophytes` + `Disc space narrowing`). Stratification needs a single label → choose the most severe because that's the hard, most important class to balance.
 
-### Q: Why doesn't test have labels?
+### Q: How is the test split labeled?
 
-**VinDr-SpineXR is a benchmark dataset** — VinBigData intentionally hides test labels to:
+The VinDr-SpineXR PhysioNet release **publishes test ground truth** in `data/raw/annotations/test.csv` (3,678 lesion bboxes + 1,070 No-finding rows over 2,077 images). It is not a hidden-leaderboard benchmark — anyone with PhysioNet credential access has the labels. The pipeline therefore:
 
-- **Prevent overfitting to the test set**: if everyone has test labels, they'll tune hyperparameters against the test set → test is no longer "unseen", and published metrics become meaningless
-- **Enable fair comparison**: every team submits predictions → a server grades against hidden ground truth
-- This is standard for competitions (Kaggle, MICCAI challenges)
+- Runs `prepare_labels.py` for both `train` and `test` (`--split all` is the default)
+- Copies test labels into `data/processed/labels/test/` alongside images
+- Validates the test split with the same checks as train/val
 
-In this project, test is only used for **submitting predictions** or **qualitative checks** (visually inspecting whether bboxes look reasonable). Metrics (mAP, precision/recall) can only be measured on val.
+This means we can compute mAP/precision/recall on test directly. The train/val split (val_fraction = 0.2) is for model selection during development; the held-out test set is for the final reported number.
+
+**Discipline rule:** never look at test predictions before locking the model. If you tune a hyperparameter based on test mAP, the metric stops being unbiased.
 
 ### Q: Why do we need `splits.json`?
 
@@ -274,14 +281,14 @@ The class distribution also surfaces imbalance (e.g. `Vertebral collapse` at onl
 │  └─ test_images/*.dicom          │
 └──────┬───────────────────────────┘
        │ make convert  (DICOM + VOI LUT + CLAHE → JPG)
-       │ make labels   (merge 3 rads: UNION + majority vote)
+       │ make labels   (normalize annotations: dedupe bboxes, collapse No-finding)
        ▼
 ┌──────────────────────────────────┐
 │ data/interim/                    │
 │  ├─ images/{train,test}/*.jpg    │
 │  ├─ labels/{train}/*.txt         │
 │  ├─ metadata_{train,test}.csv    │
-│  └─ annotations_consensus_*.csv  │
+│  └─ annotations_normalized_*.csv │
 └──────┬───────────────────────────┘
        │ make split  (stratified by study_id)
        ▼
@@ -302,5 +309,5 @@ The class distribution also surfaces imbalance (e.g. `Vertebral collapse` at onl
 2. **Idempotent** — each target can be re-run safely (checks whether output exists → skip).
 3. **Fail fast** — validate before training to avoid wasting GPU time.
 4. **Reproducibility** — fixed seed + save materialized output (`splits.json`).
-5. **Medical priority** — recall > precision (UNION instead of intersection), split by patient to prevent leakage.
+5. **Medical priority** — recall > precision (every annotated bbox enters training), split by patient to prevent leakage.
 6. **Separation of concerns** — organize (I/O), convert (image processing), labels (annotation parsing), split (sampling), validate (sanity check) — one responsibility per step, easy to debug/swap.

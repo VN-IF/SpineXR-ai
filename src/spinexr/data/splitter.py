@@ -53,7 +53,7 @@ def split_train_val(
     """Split dataset into train/val by study_id with stratification.
 
     Args:
-        annotations: Consensus annotations DataFrame.
+        annotations: Normalized annotations DataFrame.
         images_dir: Directory containing converted JPG images.
         labels_dir: Directory containing YOLO .txt labels.
         output_dir: Root output directory (data/processed/).

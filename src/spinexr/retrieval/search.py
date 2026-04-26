@@ -49,7 +49,7 @@ def upsert_embeddings(
 
     Args:
         embeddings_path: Path to .npz file with embeddings.
-        annotations_path: Path to consensus annotations CSV.
+        annotations_path: Path to normalized annotations CSV.
         index_name: Pinecone index name.
         batch_size: Upload batch size.
 
@@ -81,12 +81,16 @@ def upsert_embeddings(
     vectors = []
     for image_id in image_ids:
         embedding = data[image_id].tolist()
-        metadata = image_metadata.get(image_id, {"study_id": "", "lesion_types": [], "num_lesions": 0})
-        vectors.append({
-            "id": image_id,
-            "values": embedding,
-            "metadata": metadata,
-        })
+        metadata = image_metadata.get(
+            image_id, {"study_id": "", "lesion_types": [], "num_lesions": 0}
+        )
+        vectors.append(
+            {
+                "id": image_id,
+                "values": embedding,
+                "metadata": metadata,
+            }
+        )
 
     total = 0
     for i in range(0, len(vectors), batch_size):
@@ -124,11 +128,13 @@ def search_similar(
 
     similar_cases = []
     for match in results["matches"]:
-        similar_cases.append({
-            "image_id": match["id"],
-            "similarity_score": float(match["score"]),
-            "study_id": match["metadata"].get("study_id", ""),
-            "lesion_types": match["metadata"].get("lesion_types", []),
-        })
+        similar_cases.append(
+            {
+                "image_id": match["id"],
+                "similarity_score": float(match["score"]),
+                "study_id": match["metadata"].get("study_id", ""),
+                "lesion_types": match["metadata"].get("lesion_types", []),
+            }
+        )
 
     return similar_cases

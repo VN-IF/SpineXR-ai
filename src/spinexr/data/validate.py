@@ -17,20 +17,8 @@ from tqdm import tqdm
 from spinexr.constants import CLASS_NAMES, NUM_CLASSES
 
 
-def validate_split(
-    images_dir: Path,
-    labels_dir: Path,
-    split_name: str,
-    labels_required: bool = True,
-) -> bool:
+def validate_split(images_dir: Path, labels_dir: Path, split_name: str) -> bool:
     """Validate a single split (train/val/test).
-
-    Args:
-        images_dir: Directory containing .jpg images.
-        labels_dir: Directory containing .txt YOLO labels.
-        split_name: Name of the split (for reporting).
-        labels_required: If False, missing labels are allowed (e.g. VinDr test
-            split, whose ground truth is intentionally withheld).
 
     Returns:
         True if all checks pass, False otherwise.
@@ -41,11 +29,10 @@ def validate_split(
     image_files = {p.stem for p in images_dir.glob("*.jpg")}
     label_files = {p.stem for p in labels_dir.glob("*.txt")}
 
-    # Check 1: Every image has a label (skipped for label-less splits)
-    if labels_required:
-        missing_labels = image_files - label_files
-        if missing_labels:
-            errors.append(f"{len(missing_labels)} images without label files")
+    # Check 1: Every image has a label
+    missing_labels = image_files - label_files
+    if missing_labels:
+        errors.append(f"{len(missing_labels)} images without label files")
 
     # Check 2: Every label has an image
     orphan_labels = label_files - image_files
@@ -129,11 +116,7 @@ def validate_split(
 
 
 def validate_dataset(processed_dir: Path) -> bool:
-    """Validate the entire processed dataset.
-
-    The VinDr-SpineXR test split has no ground-truth labels (withheld by the
-    benchmark), so missing labels there are not treated as errors.
-    """
+    """Validate the entire processed dataset."""
     all_pass = True
     for split_name in ["train", "val", "test"]:
         images_dir = processed_dir / "images" / split_name
@@ -141,7 +124,6 @@ def validate_dataset(processed_dir: Path) -> bool:
         if not images_dir.exists():
             print(f"Skipping {split_name} (not found)")
             continue
-        labels_required = split_name != "test"
-        if not validate_split(images_dir, labels_dir, split_name, labels_required):
+        if not validate_split(images_dir, labels_dir, split_name):
             all_pass = False
     return all_pass
