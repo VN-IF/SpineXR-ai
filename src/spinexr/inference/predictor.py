@@ -103,8 +103,9 @@ class SpineXRPredictor:
         """
         if is_dicom:
             import io
+
             import pydicom
-            from pydicom.pixel_data_handlers.util import apply_voi_lut
+            from pydicom.pixels import apply_voi_lut
 
             ds = pydicom.dcmread(io.BytesIO(image_bytes))
             pixel_array = apply_voi_lut(ds.pixel_array, ds).astype(np.float64)
@@ -118,6 +119,7 @@ class SpineXRPredictor:
             image = resize_longest_side(image, target_size=1024)
         else:
             import cv2
+
             nparr = np.frombuffer(image_bytes, np.uint8)
             image = cv2.imdecode(nparr, cv2.IMREAD_GRAYSCALE)
             if image is None:

@@ -17,7 +17,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pydicom
-from pydicom.pixel_data_handlers.util import apply_voi_lut
+from pydicom.pixels import apply_voi_lut
 from tqdm import tqdm
 
 from spinexr.constants import (
