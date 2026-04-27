@@ -8,6 +8,36 @@ from ultralytics import YOLO
 from spinexr.constants import RANDOM_SEED
 from spinexr.utils import set_seed
 
+try:
+    import wandb
+
+    _WANDB = True
+except ImportError:
+    _WANDB = False
+
+
+def _init_wandb(config: dict) -> None:
+    """Initialize W&B run with full hyperparameter config.
+
+    Pops wandb_project and wandb_entity from config in-place so they are not
+    forwarded to ultralytics model.train().  When wandb is not installed the
+    keys are still popped (so ultralytics never sees them) and the function
+    returns silently.
+    """
+    wb_project = config.pop("wandb_project", "spinexr")
+    wb_entity = config.pop("wandb_entity", None) or None  # "" -> None
+
+    if not _WANDB:
+        return
+
+    wandb.init(
+        project=wb_project,
+        entity=wb_entity,
+        name=config.get("name", "spinexr"),
+        config=dict(config),
+        resume="allow",
+    )
+
 
 def train_model(
     config_path: Path,
@@ -25,14 +55,15 @@ def train_model(
     seed = int(config.get("seed", RANDOM_SEED))
     set_seed(seed)
 
+    _init_wandb(config)  # pops wandb_project / wandb_entity; inits run
+
     model_name = config.pop("model", "yolov8m.pt")
     data_path = config.pop("data", "configs/data.yaml")
-
-    model = YOLO(model_name)
 
     if resume:
         config["resume"] = True
 
+    model = YOLO(model_name)
     results = model.train(data=data_path, **config)
     return results
 
@@ -49,6 +80,8 @@ def train_prototype(
     """
     set_seed(seed)
 
+    _init_wandb({"name": "spinexr_prototype", "wandb_project": "spinexr", "wandb_entity": ""})
+
     model = YOLO("yolov8n.pt")
     results = model.train(
         data=data_yaml,
@@ -60,7 +93,7 @@ def train_prototype(
         project="runs",
         name="spinexr_prototype",
         exist_ok=True,
-        # Conservative augmentation for medical images
+        amp=True,
         hsv_h=0.0,
         hsv_s=0.0,
         hsv_v=0.15,

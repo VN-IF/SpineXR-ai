@@ -56,3 +56,11 @@ name: spinexr
 exist_ok: true
 plots: true
 save_period: 10
+amp: true             # mixed precision — required for Modal GPU
+
+# ============================================================
+# Experiment tracking (W&B)
+# ============================================================
+# Install: pip install "spinexr[training]"  then  wandb login
+wandb_project: spinexr
+wandb_entity: ""      # empty = personal account; set to your W&B team slug
