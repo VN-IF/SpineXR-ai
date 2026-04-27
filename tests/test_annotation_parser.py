@@ -1,5 +1,7 @@
 """Tests for annotation parser and annotation normalization."""
 
+import csv
+
 import pandas as pd
 
 from spinexr.data.annotation_parser import generate_yolo_labels, vindr_to_yolo
@@ -17,14 +19,15 @@ class TestVindrToYolo:
                 "ymax": 400.0,
             }
         )
-        result = vindr_to_yolo(row, img_width=1000, img_height=1000)
+        line, error = vindr_to_yolo(row, img_width=1000, img_height=1000)
         # x_center = (100+200)/(2*1000) = 0.15
         # y_center = (200+400)/(2*1000) = 0.3
         # w = (200-100)/1000 = 0.1
         # h = (400-200)/1000 = 0.2
-        assert result == "0 0.150000 0.300000 0.100000 0.200000"
+        assert line == "0 0.150000 0.300000 0.100000 0.200000"
+        assert error is None
 
-    def test_no_finding_returns_none(self):
+    def test_no_finding_is_silent_skip(self):
         row = pd.Series(
             {
                 "lesion_type": "No finding",
@@ -34,9 +37,10 @@ class TestVindrToYolo:
                 "ymax": None,
             }
         )
-        assert vindr_to_yolo(row, 512, 512) is None
+        # No finding rows have no bbox to emit; this is expected, not an error.
+        assert vindr_to_yolo(row, 512, 512) == (None, None)
 
-    def test_nan_coords_returns_none(self):
+    def test_nan_coords_returns_error(self):
         row = pd.Series(
             {
                 "lesion_type": "Osteophytes",
@@ -46,7 +50,37 @@ class TestVindrToYolo:
                 "ymax": 300.0,
             }
         )
-        assert vindr_to_yolo(row, 512, 512) is None
+        line, error = vindr_to_yolo(row, 512, 512)
+        assert line is None
+        assert error is not None and "NaN" in error
+
+    def test_inverted_bbox_returns_error(self):
+        row = pd.Series(
+            {
+                "lesion_type": "Osteophytes",
+                "xmin": 200.0,
+                "ymin": 100.0,
+                "xmax": 100.0,  # xmax < xmin
+                "ymax": 300.0,
+            }
+        )
+        line, error = vindr_to_yolo(row, 512, 512)
+        assert line is None
+        assert error is not None and "degenerate" in error.lower()
+
+    def test_unknown_class_returns_error(self):
+        row = pd.Series(
+            {
+                "lesion_type": "Made-up disease",
+                "xmin": 10.0,
+                "ymin": 10.0,
+                "xmax": 50.0,
+                "ymax": 50.0,
+            }
+        )
+        line, error = vindr_to_yolo(row, 100, 100)
+        assert line is None
+        assert error is not None and "unknown" in error.lower()
 
     def test_all_class_ids(self):
         from spinexr.constants import LESION_CLASSES
@@ -61,9 +95,10 @@ class TestVindrToYolo:
                     "ymax": 50.0,
                 }
             )
-            result = vindr_to_yolo(row, 100, 100)
-            assert result is not None
-            assert result.startswith(f"{expected_id} ")
+            line, error = vindr_to_yolo(row, 100, 100)
+            assert error is None
+            assert line is not None
+            assert line.startswith(f"{expected_id} ")
 
 
 class TestNormalize:
@@ -116,3 +151,70 @@ class TestGenerateYoloLabels:
         # img002 is "No finding" -> empty label file
         content = (output_dir / "img002.txt").read_text()
         assert content.strip() == ""
+
+
+class TestErrorLog:
+    def _metadata_for(self, image_ids: list[str]) -> pd.DataFrame:
+        return pd.DataFrame(
+            [{"image_id": i, "orig_width": 1000, "orig_height": 1000} for i in image_ids]
+        )
+
+    def test_persists_invalid_bbox_log(self, tmp_dir):
+        # 1 valid bbox + 1 NaN-coordinate bbox + 1 inverted bbox.
+        annotations = pd.DataFrame(
+            [
+                {  # valid
+                    "image_id": "img001",
+                    "lesion_type": "Osteophytes",
+                    "xmin": 100.0, "ymin": 100.0, "xmax": 200.0, "ymax": 200.0,
+                },
+                {  # NaN -> error
+                    "image_id": "img001",
+                    "lesion_type": "Osteophytes",
+                    "xmin": float("nan"), "ymin": 50.0, "xmax": 80.0, "ymax": 90.0,
+                },
+                {  # inverted -> error
+                    "image_id": "img002",
+                    "lesion_type": "Osteophytes",
+                    "xmin": 300.0, "ymin": 100.0, "xmax": 200.0, "ymax": 200.0,
+                },
+            ]
+        )
+        metadata = self._metadata_for(["img001", "img002"])
+        errors_path = tmp_dir / "labels_errors.csv"
+        stats = generate_yolo_labels(
+            annotations, metadata, tmp_dir / "labels", errors_path=errors_path
+        )
+
+        assert stats["errors"] == 2
+        assert errors_path.exists()
+        with open(errors_path) as f:
+            rows = list(csv.reader(f))
+        assert rows[0] == ["image_id", "lesion_type", "reason"]
+        assert len(rows) == 1 + 2  # header + 2 error rows
+        # Each error row has a non-empty reason.
+        for row in rows[1:]:
+            assert row[2]
+
+    def test_clean_run_removes_stale_log(self, tmp_dir):
+        annotations = pd.DataFrame(
+            [
+                {
+                    "image_id": "img001",
+                    "lesion_type": "Osteophytes",
+                    "xmin": 100.0, "ymin": 100.0, "xmax": 200.0, "ymax": 200.0,
+                },
+            ]
+        )
+        metadata = self._metadata_for(["img001"])
+        errors_path = tmp_dir / "labels_errors.csv"
+        # Plant a stale log from a hypothetical earlier run.
+        errors_path.write_text("image_id,lesion_type,reason\nold,Osteophytes,stale error\n")
+        assert errors_path.exists()
+
+        stats = generate_yolo_labels(
+            annotations, metadata, tmp_dir / "labels", errors_path=errors_path
+        )
+
+        assert stats["errors"] == 0
+        assert not errors_path.exists(), "Stale errors log should be deleted on a clean run"

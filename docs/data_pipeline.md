@@ -109,6 +109,18 @@ class_id x_center y_center width height
 ```
 (all normalized to [0,1])
 
+### Class taxonomy
+
+The 7 classes plus their Vietnamese labels live in [`configs/classes.yaml`](../configs/classes.yaml) (single source of truth). See [docs/classes.md](classes.md) for the full table, the reconciliation against the AI-04 ticket spec (which listed different classes than what VinDr-SpineXR actually ships), and the drift-detection tests that catch out-of-sync edits.
+
+### Invalid bbox handling
+
+`vindr_to_yolo` returns `(line, error)`. Per-row outcomes:
+
+- **Valid lesion bbox** → emitted as `class_id cx cy w h`.
+- **"No finding" row** → silent skip (no bbox to emit, expected behavior).
+- **Invalid bbox** (NaN coords, inverted, unknown class, degenerate after clamp) → skipped AND logged to `data/interim/labels_errors_{split}.csv` with the failure reason. A clean run with no errors deletes any stale errors CSV from a prior run, mirroring the pattern used by the DICOM converter's error log.
+
 ### Q: Why normalize and not "consensus"?
 
 Empirical check on the VinDr-SpineXR CSVs:

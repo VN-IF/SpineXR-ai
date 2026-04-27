@@ -1,0 +1,36 @@
+# SpineXR-ai class mapping — single source of truth.
+#
+# Source dataset: VinDr-SpineXR v1.0.0 (PhysioNet). The 7 lesion classes
+# below match the labels shipped with the public CSVs; they do NOT match
+# the speculative class list in ticket AI-04. See docs/classes.md for the
+# mismatch analysis and why we follow the dataset.
+#
+# Vietnamese labels (label_vn) are best-effort radiology translations,
+# pending review by a native-speaker clinician.
+#
+# When you change this file, you must also update configs/data.yaml `names:`
+# (YOLOv8 reads it directly during training). The classes.yaml <-> data.yaml
+# consistency test in tests/test_classes_config.py will fail loud on drift.
+
+classes:
+  - id: 0
+    en: Osteophytes
+    vn: Gai xương cột sống
+  - id: 1
+    en: Disc space narrowing
+    vn: Hẹp khoang đĩa đệm
+  - id: 2
+    en: Foraminal stenosis
+    vn: Hẹp lỗ liên hợp
+  - id: 3
+    en: Other lesions
+    vn: Tổn thương khác
+  - id: 4
+    en: Spondylolysthesis
+    vn: Trượt đốt sống
+  - id: 5
+    en: Surgical implant
+    vn: Dụng cụ phẫu thuật
+  - id: 6
+    en: Vertebral collapse
+    vn: Xẹp đốt sống
