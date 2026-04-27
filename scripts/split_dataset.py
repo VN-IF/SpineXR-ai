@@ -83,6 +83,18 @@ def _to_test_paths(image_ids: list[str]) -> list[str]:
     return [f"interim/images/test/{i}.jpg" for i in image_ids]
 
 
+def _bboxes_by_class(annotations: pd.DataFrame, image_ids: list[str]) -> dict[str, int]:
+    """Count bboxes per lesion class for a given set of image_ids.
+
+    'No finding' rows have no bbox; they are excluded from the count.
+    """
+    mask = annotations["image_id"].isin(set(image_ids)) & (
+        annotations["lesion_type"] != "No finding"
+    )
+    counts = annotations.loc[mask, "lesion_type"].value_counts()
+    return {k: int(v) for k, v in sorted(counts.items())}
+
+
 @app.command()
 def main(
     val_fraction: float = typer.Option(
@@ -150,6 +162,11 @@ def main(
             "test": round(len(test_image_ids) / n_total, 4) if n_total else 0.0,
         },
         "dataset_checksum_sha256": _dataset_checksum(),
+        "bboxes_by_class": {
+            "train": _bboxes_by_class(train_annotations, train_images),
+            "val": _bboxes_by_class(train_annotations, val_images),
+            "test": _bboxes_by_class(test_annotations, test_image_ids),
+        },
         "studies": {
             "train": split["train_studies"],
             "val": split["val_studies"],
