@@ -59,6 +59,10 @@ src = ["src", "scripts"]
 select = ["E", "F", "I", "N", "UP", "B", "A", "SIM"]
 ignore = ["E501"]
 
+[tool.ruff.lint.per-file-ignores]
+# typer requires typer.Option() as default argument — B008 is unavoidable here
+"scripts/*.py" = ["B008"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["spinexr"]
 

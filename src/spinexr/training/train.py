@@ -110,12 +110,15 @@ def _make_metrics_log_callback(log_path: Path):
 def train_model(
     config_path: Path,
     resume: bool = False,
+    weights: Path | None = None,
 ) -> None:
     """Train YOLOv8 model using configuration from YAML file.
 
     Args:
         config_path: Path to train.yaml configuration file.
         resume: If True, resume from last checkpoint.
+        weights: Explicit checkpoint path for resume (overrides auto-detect).
+            Ignored when resume is False.
     """
     with open(config_path) as f:
         config = yaml.safe_load(f)
@@ -129,6 +132,21 @@ def train_model(
     data_path = config.pop("data", "configs/data.yaml")
 
     if resume:
+        # ultralytics requires the checkpoint file to be passed as the model,
+        # not the base weights — YOLO("yolov8m.pt") + resume=True is a no-op.
+        checkpoint = Path(
+            weights
+            or Path(config.get("project", "runs"))
+            / config.get("name", "spinexr")
+            / "weights"
+            / "last.pt"
+        )
+        if not checkpoint.exists():
+            raise FileNotFoundError(
+                f"Cannot resume: checkpoint not found at {checkpoint}.\n"
+                "Run training first, or pass --weights with an explicit path."
+            )
+        model_name = str(checkpoint)
         config["resume"] = True
 
     project_dir = Path(config.get("project", "runs"))
