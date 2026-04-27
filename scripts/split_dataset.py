@@ -120,6 +120,13 @@ def main(
     on_disk_train = set(train_metadata["image_id"].astype(str))
     train_images = [i for i in split["train_images"] if i in on_disk_train]
     val_images = [i for i in split["val_images"] if i in on_disk_train]
+    dropped_train = len(split["train_images"]) - len(train_images)
+    dropped_val = len(split["val_images"]) - len(val_images)
+    if dropped_train or dropped_val:
+        typer.echo(
+            f"⚠ Dropped {dropped_train} train + {dropped_val} val images "
+            f"(in annotations but missing on disk — likely failed DICOM conversion)"
+        )
 
     test_image_ids = sorted(test_metadata["image_id"].astype(str).tolist())
     test_study_ids = sorted(test_annotations["study_id"].unique().tolist())
