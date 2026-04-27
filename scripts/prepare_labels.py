@@ -45,8 +45,9 @@ def _process_split(split: str) -> None:
     typer.echo(f"\nLoaded metadata for {len(metadata)} images")
 
     output_dir = INTERIM_DIR / "labels" / split
+    errors_path = INTERIM_DIR / f"labels_errors_{split}.csv"
     typer.echo(f"\nGenerating YOLO labels -> {output_dir}")
-    generate_yolo_labels(normalized, metadata, output_dir)
+    generate_yolo_labels(normalized, metadata, output_dir, errors_path=errors_path)
 
 
 @app.command()

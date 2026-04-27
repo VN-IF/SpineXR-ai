@@ -13,6 +13,7 @@ CRITICAL: Normalization uses ORIGINAL DICOM dimensions, not resized dimensions.
 The normalized coordinates remain valid regardless of image resize.
 """
 
+import csv
 from pathlib import Path
 
 import pandas as pd
@@ -25,45 +26,53 @@ def vindr_to_yolo(
     row: pd.Series,
     img_width: int,
     img_height: int,
-) -> str | None:
+) -> tuple[str | None, str | None]:
     """Convert a single VinDr annotation row to a YOLO label line.
 
     Returns:
-        YOLO format string "class_id x_center y_center w h" or None for "No finding".
+        (line, error). Exactly one of three shapes:
+        - (yolo_string, None): successful conversion.
+        - (None, None): silent skip — "No finding" row, no bbox to emit.
+        - (None, "<reason>"): bbox is invalid; caller should log it.
     """
     lesion_type = row["lesion_type"]
-    if lesion_type == "No finding" or lesion_type not in LESION_CLASSES:
-        return None
+    if lesion_type == "No finding":
+        return None, None  # silent: not an error, just no bbox to emit
+
+    if lesion_type not in LESION_CLASSES:
+        return None, f"unknown lesion class: {lesion_type!r}"
 
     class_id = LESION_CLASSES[lesion_type]
     xmin, ymin, xmax, ymax = row["xmin"], row["ymin"], row["xmax"], row["ymax"]
 
-    # Skip invalid bboxes
-    if pd.isna(xmin) or pd.isna(ymin) or pd.isna(xmax) or pd.isna(ymax):
-        return None
+    if any(pd.isna(v) for v in (xmin, ymin, xmax, ymax)):
+        return None, "NaN coordinate(s)"
+
+    if xmax <= xmin or ymax <= ymin:
+        return None, f"degenerate bbox: ({xmin},{ymin})-({xmax},{ymax})"
 
     x_center = (xmin + xmax) / (2.0 * img_width)
     y_center = (ymin + ymax) / (2.0 * img_height)
     w = (xmax - xmin) / img_width
     h = (ymax - ymin) / img_height
 
-    # Clamp to [0, 1]
+    # Clamp to [0, 1]; tiny float overshoot at boundaries is fine to swallow.
     x_center = max(0.0, min(1.0, x_center))
     y_center = max(0.0, min(1.0, y_center))
     w = max(0.0, min(1.0, w))
     h = max(0.0, min(1.0, h))
 
-    # Skip degenerate bboxes
     if w < 1e-6 or h < 1e-6:
-        return None
+        return None, f"degenerate after clamp: w={w:.6f}, h={h:.6f}"
 
-    return f"{class_id} {x_center:.6f} {y_center:.6f} {w:.6f} {h:.6f}"
+    return f"{class_id} {x_center:.6f} {y_center:.6f} {w:.6f} {h:.6f}", None
 
 
 def generate_yolo_labels(
     annotations: pd.DataFrame,
     metadata: pd.DataFrame,
     output_dir: Path,
+    errors_path: Path | None = None,
 ) -> dict[str, int]:
     """Generate YOLO .txt label files from normalized annotations.
 
@@ -71,24 +80,26 @@ def generate_yolo_labels(
         annotations: Normalized annotations DataFrame.
         metadata: Image metadata DataFrame with columns [image_id, orig_width, orig_height].
         output_dir: Directory to write .txt label files.
+        errors_path: If set, write a CSV of invalid bboxes to this path
+            (schema: image_id,lesion_type,reason). On a clean run with no
+            errors, a stale errors_path file is deleted so absence is visible.
 
     Returns:
-        Stats dict with counts of generated labels.
+        Stats dict: total, with_lesions, empty, skipped_no_dims, errors.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Build dimension lookup
     dims = {
         row["image_id"]: (int(row["orig_width"]), int(row["orig_height"]))
         for _, row in metadata.iterrows()
     }
 
-    # Group annotations by image
     grouped = annotations.groupby("image_id")
     all_image_ids = set(metadata["image_id"].unique())
     annotated_image_ids = set(annotations["image_id"].unique())
 
-    stats = {"total": 0, "with_lesions": 0, "empty": 0, "skipped_no_dims": 0}
+    stats = {"total": 0, "with_lesions": 0, "empty": 0, "skipped_no_dims": 0, "errors": 0}
+    errors: list[tuple[str, str, str]] = []  # (image_id, lesion_type, reason)
 
     for image_id in tqdm(all_image_ids, desc="Generating YOLO labels"):
         if image_id not in dims:
@@ -102,7 +113,9 @@ def generate_yolo_labels(
             group = grouped.get_group(image_id)
             lines = []
             for _, row in group.iterrows():
-                line = vindr_to_yolo(row, img_w, img_h)
+                line, error = vindr_to_yolo(row, img_w, img_h)
+                if error is not None:
+                    errors.append((image_id, str(row.get("lesion_type", "")), error))
                 if line is not None:
                     lines.append(line)
 
@@ -112,16 +125,34 @@ def generate_yolo_labels(
             else:
                 stats["empty"] += 1
         else:
-            # Image exists but has no annotations -> empty label (negative sample)
             label_path.write_text("")
             stats["empty"] += 1
 
         stats["total"] += 1
+
+    stats["errors"] = len(errors)
+
+    if errors_path is not None:
+        if errors:
+            errors_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(errors_path, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["image_id", "lesion_type", "reason"])
+                writer.writerows(errors)
+        elif errors_path.exists():
+            errors_path.unlink()
 
     print(f"✓ Generated {stats['total']} label files:")
     print(f"  With lesions: {stats['with_lesions']}")
     print(f"  Empty (negative samples): {stats['empty']}")
     if stats["skipped_no_dims"]:
         print(f"  ⚠ Skipped (no dimensions): {stats['skipped_no_dims']}")
+    if errors:
+        log_hint = f" (log: {errors_path})" if errors_path is not None else ""
+        print(f"  ⚠ Invalid bboxes: {len(errors)}{log_hint}")
+        for image_id, lesion_type, reason in errors[:5]:
+            print(f"    {image_id} [{lesion_type}]: {reason}")
+        if len(errors) > 5:
+            print(f"    ... and {len(errors) - 5} more")
 
     return stats

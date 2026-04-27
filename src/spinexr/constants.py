@@ -16,21 +16,32 @@ RUNS_DIR = PROJECT_ROOT / "runs"
 CONFIGS_DIR = PROJECT_ROOT / "configs"
 
 # ---------------------------------------------------------------------------
-# VinDr-SpineXR class mapping
-# "No finding" is excluded: it has no bounding boxes.
-# Images with "No finding" are kept as negative samples (empty label files).
+# VinDr-SpineXR class mapping — loaded from configs/classes.yaml so the
+# YAML file stays the single source of truth. "No finding" is not a class
+# (no bbox); images with no findings are kept as empty label files.
 # ---------------------------------------------------------------------------
-LESION_CLASSES: dict[str, int] = {
-    "Osteophytes": 0,
-    "Disc space narrowing": 1,
-    "Foraminal stenosis": 2,
-    "Other lesions": 3,
-    "Spondylolysthesis": 4,
-    "Surgical implant": 5,
-    "Vertebral collapse": 6,
-}
+def _load_classes() -> tuple[dict[str, int], list[str], list[str]]:
+    """Load the (id, label_en, label_vn) class mapping from configs/classes.yaml.
 
-CLASS_NAMES: list[str] = list(LESION_CLASSES.keys())
+    Returns:
+        (LESION_CLASSES dict[en -> id], CLASS_NAMES list[en], CLASS_NAMES_VN list[vn]).
+    """
+    classes_path = CONFIGS_DIR / "classes.yaml"
+    with open(classes_path) as f:
+        config = yaml.safe_load(f) or {}
+    entries = sorted(config.get("classes", []), key=lambda c: c["id"])
+    if [c["id"] for c in entries] != list(range(len(entries))):
+        raise ValueError(
+            f"{classes_path}: class ids must be a contiguous 0..N-1 sequence, "
+            f"got {[c['id'] for c in entries]}"
+        )
+    lesion_classes = {c["en"]: c["id"] for c in entries}
+    names_en = [c["en"] for c in entries]
+    names_vn = [c["vn"] for c in entries]
+    return lesion_classes, names_en, names_vn
+
+
+LESION_CLASSES, CLASS_NAMES, CLASS_NAMES_VN = _load_classes()
 NUM_CLASSES: int = len(LESION_CLASSES)
 
 # ---------------------------------------------------------------------------
