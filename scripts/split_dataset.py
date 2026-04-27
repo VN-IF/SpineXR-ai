@@ -36,6 +36,7 @@ from spinexr.constants import (
     INTERIM_DIR,
     RANDOM_SEED,
     RAW_DIR,
+    VAL_FRACTION,
 )
 from spinexr.data.splitter import split_studies
 
@@ -86,11 +87,13 @@ def _bboxes_by_class(annotations: pd.DataFrame, image_ids: list[str]) -> dict[st
 @app.command()
 def main(
     val_fraction: float = typer.Option(
-        0.2, help="Validation fraction within the published train set"
+        None, help="Validation fraction (defaults to VAL_FRACTION from constants.py)"
     ),
     seed: int = typer.Option(None, help="Random seed (defaults to RANDOM_SEED from constants.py)"),
 ) -> None:
     """Generate `data/splits/{train,val,test}.txt` and `split_info.json`."""
+    if val_fraction is None:
+        val_fraction = VAL_FRACTION
     if seed is None:
         seed = RANDOM_SEED
 
