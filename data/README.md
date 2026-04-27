@@ -34,20 +34,21 @@ data/
 │
 ├── interim/      ← Intermediate artifacts (DICOM → JPG, YOLO labels, metadata).
 │   ├── images/{train,test}/*.jpg
-│   ├── labels/train/*.txt
+│   ├── labels/{train,test}/*.txt
 │   ├── metadata_{train,test}.csv
-│   └── annotations_normalized_train.csv
+│   └── annotations_normalized_{train,test}.csv
 │
-└── processed/    ← Final YOLOv8 layout (train / val / test split).
-    ├── images/{train,val,test}/*.jpg
-    ├── labels/{train,val}/*.txt
-    └── splits.json               ← materialized split for reproducibility
+└── splits/       ← Path-list splits read by YOLOv8 (no image data, just text).
+    ├── train.txt                ← image paths relative to data/, one per line
+    ├── val.txt
+    ├── test.txt
+    └── split_info.json          ← seed, ratios, study lists, dataset SHA-256
 ```
 
 ## How it is built
 
 ```
-raw/  --organize-->  raw/  --convert + labels-->  interim/  --split-->  processed/  --validate--> ready to train
+raw/  --organize-->  raw/  --convert + labels-->  interim/  --split-->  splits/  --validate--> ready to train
 ```
 
 One command: `make data`. Detailed rationale for every step is in [../docs/data_pipeline.md](../docs/data_pipeline.md).
