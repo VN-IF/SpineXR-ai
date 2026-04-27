@@ -1,5 +1,6 @@
 """YOLOv8 training for SpineXR abnormality detection."""
 
+import json
 from pathlib import Path
 
 import yaml
@@ -67,6 +68,45 @@ def _make_last_pt_callback():
     return _on_fit_epoch_end
 
 
+def _make_metrics_log_callback(log_path: Path):
+    """Return an on_fit_epoch_end callback that appends one JSON line per epoch.
+
+    Format: {"epoch": N, "box_loss": X, "cls_loss": X, "dfl_loss": X,
+             "mAP50": X, "mAP50_95": X}
+
+    Written to log_path (JSONL) so downstream tools can parse without CSV.
+    Never raises — training must never die because of a log write.
+    """
+
+    def _on_fit_epoch_end(trainer) -> None:
+        try:
+            names = list(getattr(trainer, "loss_names", ["box_loss", "cls_loss", "dfl_loss"]))
+            tloss = getattr(trainer, "tloss", None)
+
+            losses: dict = {}
+            if tloss is not None:
+                vals = tloss.tolist() if hasattr(tloss, "tolist") else [float(tloss)]
+                for i, name in enumerate(names):
+                    if i < len(vals):
+                        losses[name] = round(vals[i], 6)
+
+            m = getattr(trainer, "metrics", {})
+            entry = {
+                "epoch": int(trainer.epoch),
+                **losses,
+                "mAP50": round(float(m.get("metrics/mAP50(B)", 0.0)), 6),
+                "mAP50_95": round(float(m.get("metrics/mAP50-95(B)", 0.0)), 6),
+            }
+
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "a") as f:
+                f.write(json.dumps(entry) + "\n")
+        except Exception:
+            pass
+
+    return _on_fit_epoch_end
+
+
 def train_model(
     config_path: Path,
     resume: bool = False,
@@ -91,7 +131,12 @@ def train_model(
     if resume:
         config["resume"] = True
 
+    project_dir = Path(config.get("project", "runs"))
+    name = config.get("name", "spinexr")
+    log_path = project_dir / name / "train_metrics.jsonl"
+
     model = YOLO(model_name)
+    model.add_callback("on_fit_epoch_end", _make_metrics_log_callback(log_path))
     if _WANDB:
         model.add_callback("on_fit_epoch_end", _make_last_pt_callback())
     results = model.train(data=data_path, **config)
@@ -113,6 +158,10 @@ def train_prototype(
     _init_wandb({"name": "spinexr_prototype", "wandb_project": "spinexr", "wandb_entity": ""})
 
     model = YOLO("yolov8n.pt")
+    model.add_callback(
+        "on_fit_epoch_end",
+        _make_metrics_log_callback(Path("runs") / "spinexr_prototype" / "train_metrics.jsonl"),
+    )
     if _WANDB:
         model.add_callback("on_fit_epoch_end", _make_last_pt_callback())
     results = model.train(
