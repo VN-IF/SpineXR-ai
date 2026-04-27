@@ -30,10 +30,8 @@ from pathlib import Path
 
 import pandas as pd
 import typer
-import yaml
 
 from spinexr.constants import (
-    CONFIGS_DIR,
     DATA_DIR,
     INTERIM_DIR,
     RANDOM_SEED,
@@ -44,16 +42,6 @@ from spinexr.data.splitter import split_studies
 app = typer.Typer()
 
 SPLITS_DIR = DATA_DIR / "splits"
-
-
-def _default_seed() -> int:
-    """Read seed from configs/train.yaml so splits stay aligned with training."""
-    train_config = CONFIGS_DIR / "train.yaml"
-    if train_config.exists():
-        with open(train_config) as f:
-            config = yaml.safe_load(f) or {}
-        return int(config.get("seed", RANDOM_SEED))
-    return RANDOM_SEED
 
 
 def _dataset_checksum() -> str | None:
@@ -100,11 +88,11 @@ def main(
     val_fraction: float = typer.Option(
         0.2, help="Validation fraction within the published train set"
     ),
-    seed: int = typer.Option(None, help="Random seed (defaults to seed from configs/train.yaml)"),
+    seed: int = typer.Option(None, help="Random seed (defaults to RANDOM_SEED from constants.py)"),
 ) -> None:
     """Generate `data/splits/{train,val,test}.txt` and `split_info.json`."""
     if seed is None:
-        seed = _default_seed()
+        seed = RANDOM_SEED
 
     train_anno_path = INTERIM_DIR / "annotations_normalized_train.csv"
     test_anno_path = INTERIM_DIR / "annotations_normalized_test.csv"
