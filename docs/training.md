@@ -1,93 +1,93 @@
 # Training — SpineXR YOLOv8 Baseline
 
-Tài liệu này mô tả toàn bộ pipeline training cho ticket **AI-06**: cấu hình, chạy training, experiment tracking, checkpoint, resume và cách đọc kết quả.
+This document covers the full training pipeline for **AI-06**: configuration, running training, experiment tracking, checkpoints, resume, and reading outputs.
 
 ---
 
-## Kiến trúc tổng quan
+## Architecture overview
 
 ```
 scripts/train.py          ← CLI entry point (typer)
     └── spinexr.training.train
-            ├── _init_wandb()             ← khởi W&B run trước khi train
-            ├── _make_metrics_log_callback()  ← ghi JSONL mỗi epoch
-            ├── _make_last_pt_callback()  ← upload last.pt lên W&B artifact
-            ├── train_model()             ← full training từ config YAML
-            └── train_prototype()         ← quick run YOLOv8n (50 epochs)
+            ├── _init_wandb()                 ← initialise W&B run before training
+            ├── _make_metrics_log_callback()  ← write JSONL metrics each epoch
+            ├── _make_last_pt_callback()      ← upload last.pt as W&B artifact
+            ├── train_model()                 ← full training from config YAML
+            └── train_prototype()             ← quick YOLOv8n run (50 epochs)
                     └── ultralytics YOLO.train()
 ```
 
-**Luồng chính khi chạy `train_model()`:**
+**Execution flow of `train_model()`:**
 
-1. Đọc `configs/train.yaml` → load hyperparams
-2. `_init_wandb()` — khởi W&B run với toàn bộ config trước khi ultralytics bắt đầu
-3. Khởi YOLO model (base weights hoặc checkpoint nếu resume)
-4. Đăng ký 2 callback trên event `on_fit_epoch_end`:
-   - `_make_metrics_log_callback` → ghi `train_metrics.jsonl`
-   - `_make_last_pt_callback` → upload `last.pt` lên W&B artifact ở epoch cuối
-5. `model.train()` chạy — ultralytics tự log metrics/loss lên W&B qua built-in callback, lưu `best.pt` và `last.pt`, gọi `wandb.finish()` khi kết thúc
+1. Read `configs/train.yaml` → load hyperparameters
+2. `_init_wandb()` — initialise W&B run with the full config before ultralytics starts
+3. Initialise the YOLO model (base weights, or checkpoint file when resuming)
+4. Register two callbacks on the `on_fit_epoch_end` event:
+   - `_make_metrics_log_callback` → append one line to `train_metrics.jsonl`
+   - `_make_last_pt_callback` → upload `last.pt` as a W&B artifact on the final epoch
+5. `model.train()` runs — ultralytics' built-in W&B callback logs metrics and loss curves, saves `best.pt` and `last.pt`, then calls `wandb.finish()`
 
 ---
 
-## Cài đặt
+## Installation
 
 ```bash
-# Core + training deps
+# Core + training dependencies
 pip install -e ".[training]"
 
-# Đăng nhập W&B (chỉ cần làm 1 lần)
+# Log in to W&B (once per machine)
 wandb login
 ```
 
 ---
 
-## Config YAML (`configs/train.yaml`)
+## Config reference (`configs/train.yaml`)
 
-| Field | Mô tả | Mặc định |
+| Field | Description | Default |
 |---|---|---|
-| `model` | Weights khởi tạo (yolov8n/s/m/l.pt) | `yolov8m.pt` |
-| `data` | Đường dẫn đến data.yaml | `configs/data.yaml` |
-| `epochs` | Số epoch tối đa | `150` |
-| `patience` | Early stopping patience | `30` |
+| `model` | Starting weights (yolov8n/s/m/l.pt) | `yolov8m.pt` |
+| `data` | Path to the dataset YAML | `configs/data.yaml` |
+| `epochs` | Maximum number of epochs | `150` |
+| `patience` | Early-stopping patience (epochs) | `30` |
 | `batch` | Batch size | `16` |
-| `imgsz` | Kích thước ảnh đầu vào (px) | `1024` |
-| `lr0` | Learning rate ban đầu | `0.001` |
-| `seed` | Random seed cho reproducibility | `42` |
-| `amp` | Mixed precision (bắt buộc trên Modal GPU) | `true` |
-| `project` | Thư mục lưu run local | `runs` |
-| `name` | Tên run (subdirectory trong `project`) | `spinexr` |
-| `wandb_project` | Tên project trên W&B | `spinexr` |
-| `wandb_entity` | Team slug W&B (để trống = personal account) | `""` |
+| `imgsz` | Input image size (px) | `1024` |
+| `lr0` | Initial learning rate | `0.001` |
+| `seed` | Random seed for reproducibility | `42` |
+| `amp` | Mixed-precision training (required on Modal GPU) | `true` |
+| `project` | Local directory for run outputs | `runs` |
+| `name` | Run name (subdirectory inside `project`) | `spinexr` |
+| `wandb_project` | W&B project name | `spinexr` |
+| `wandb_entity` | W&B team slug (empty = personal account) | `""` |
 
-**Augmentation đã được điều chỉnh cho X-quang cột sống:**
+**Augmentation tuned for spinal X-rays:**
 
-- `hsv_h: 0.0`, `hsv_s: 0.0` — không thay đổi màu sắc (ảnh grayscale)
-- `flipud: 0.0` — không flip dọc (cột sống có ngữ nghĩa hướng)
-- `fliplr: 0.5` — flip ngang an toàn
-- `mosaic: 0.0`, `mixup: 0.0` — tắt hoàn toàn (phá vỡ context giải phẫu)
-- `fl_gamma: 1.5` — focal loss để xử lý mất cân bằng class (Osteophytes chiếm đa số)
+- `hsv_h: 0.0`, `hsv_s: 0.0` — no colour jitter (grayscale images)
+- `flipud: 0.0` — no vertical flip (spine has anatomical orientation)
+- `fliplr: 0.5` — horizontal flip is safe
+- `mosaic: 0.0`, `mixup: 0.0` — disabled (destroys anatomical context)
+- `fl_gamma: 1.5` — focal loss to handle class imbalance (Osteophytes dominant)
 
 ---
 
-## Chạy training
+## Running training
 
-### Full training (từ `configs/train.yaml`)
+### Full training (from `configs/train.yaml`)
 
 ```bash
 python scripts/train.py
-# hoặc
+# or
 make train
 ```
 
-### Prototype nhanh (YOLOv8n, 50 epochs, batch=8)
+### Quick prototype (YOLOv8n, 50 epochs, batch=8)
 
 ```bash
 python scripts/train.py --prototype
 ```
 
-Dùng để kiểm tra pipeline end-to-end trước khi chạy full training.
+Use this to validate the end-to-end pipeline before launching a full run.
 
-### Dùng config khác
+### Custom config
 
 ```bash
 python scripts/train.py --config configs/train_small.yaml
@@ -95,41 +95,41 @@ python scripts/train.py --config configs/train_small.yaml
 
 ---
 
-## Resume training bị ngắt
+## Resuming an interrupted run
 
-### Auto-detect checkpoint (tìm `runs/<name>/weights/last.pt`)
+### Auto-detect checkpoint (looks for `runs/<name>/weights/last.pt`)
 
 ```bash
 python scripts/train.py --resume
 ```
 
-### Chỉ định checkpoint cụ thể
+### Explicit checkpoint path
 
 ```bash
 python scripts/train.py --resume --weights runs/spinexr/weights/last.pt
 ```
 
-> **Lưu ý kỹ thuật:** Ultralytics yêu cầu checkpoint phải được load trực tiếp làm model (`YOLO("last.pt")`), không phải base weights + flag `resume=True`. Script đã xử lý điều này tự động.
+> **Technical note:** ultralytics requires the checkpoint to be loaded directly as the model (`YOLO("last.pt")`). Passing `resume=True` alongside base weights is silently ignored by the library. The script handles this automatically.
 
-Nếu checkpoint không tồn tại, script sẽ raise `FileNotFoundError` với thông báo rõ ràng thay vì train lại từ đầu.
+If the checkpoint does not exist, a `FileNotFoundError` with an actionable message is raised — training will never silently restart from scratch.
 
 ---
 
-## Experiment Tracking (W&B)
+## Experiment tracking (W&B)
 
-Sau khi `wandb login`, mỗi lần chạy `train_model()` sẽ tự động:
+After `wandb login`, every `train_model()` call automatically logs:
 
-| Được log | Cơ chế |
+| What | How |
 |---|---|
-| Hyperparameters (toàn bộ config) | `wandb.init(config=...)` trong `_init_wandb()` |
-| Loss curves mỗi epoch (box, cls, dfl) | ultralytics built-in W&B callback |
-| mAP@0.5, mAP@0.5:0.95 mỗi epoch | ultralytics built-in W&B callback |
-| `best.pt` (artifact) | ultralytics `on_train_end` callback |
-| `last.pt` (artifact) | callback `_make_last_pt_callback` ở epoch cuối |
+| Full hyperparameter config | `wandb.init(config=...)` in `_init_wandb()` |
+| Per-epoch loss curves (box, cls, dfl) | ultralytics built-in W&B callback |
+| mAP@0.5 and mAP@0.5:0.95 per epoch | ultralytics built-in W&B callback |
+| `best.pt` (W&B artifact) | ultralytics `on_train_end` callback |
+| `last.pt` (W&B artifact) | `_make_last_pt_callback` on the final epoch |
 
-W&B project: **`spinexr`** (cấu hình qua `wandb_project` trong train.yaml).
+W&B project: **`spinexr`** — configured via `wandb_project` in `train.yaml`.
 
-Nếu `wandb` không được cài, training vẫn chạy bình thường — chỉ bỏ qua phần tracking.
+If `wandb` is not installed, training runs normally and tracking is skipped silently.
 
 ---
 
@@ -139,25 +139,29 @@ Nếu `wandb` không được cài, training vẫn chạy bình thường — ch
 runs/
 └── spinexr/
     ├── weights/
-    │   ├── best.pt          ← checkpoint val mAP cao nhất
-    │   └── last.pt          ← checkpoint epoch cuối (dùng cho resume)
-    ├── results.csv          ← metrics mỗi epoch (ultralytics tự sinh)
-    ├── train_metrics.jsonl  ← metrics JSONL (1 dòng/epoch, machine-readable)
+    │   ├── best.pt          ← highest val mAP checkpoint
+    │   └── last.pt          ← last epoch checkpoint (used for resume)
+    ├── results.csv          ← per-epoch metrics (generated by ultralytics)
+    ├── train_metrics.jsonl  ← per-epoch metrics in JSONL format (machine-readable)
     ├── confusion_matrix.png
     ├── PR_curve.png
     └── ...
 ```
 
-**Checkpoints KHÔNG được commit vào git** — `.gitignore` đã loại `runs/` và `*.pt`. Checkpoints được lưu trữ dài hạn trên W&B artifacts.
+**Checkpoints are never committed to git** — `runs/` and `*.pt` are excluded in `.gitignore`. Long-term storage is handled by W&B artifacts.
 
-### Đọc `train_metrics.jsonl`
+### Reading `train_metrics.jsonl`
 
 ```python
 import json
 from pathlib import Path
 
-metrics = [json.loads(line) for line in Path("runs/spinexr/train_metrics.jsonl").read_text().splitlines()]
-# [{"epoch": 0, "box_loss": 1.23, "cls_loss": 0.45, "dfl_loss": 0.67, "mAP50": 0.12, "mAP50_95": 0.08}, ...]
+metrics = [
+    json.loads(line)
+    for line in Path("runs/spinexr/train_metrics.jsonl").read_text().splitlines()
+]
+# [{"epoch": 0, "box_loss": 1.23, "cls_loss": 0.45, "dfl_loss": 0.67,
+#   "mAP50": 0.12, "mAP50_95": 0.08}, ...]
 ```
 
 ---
@@ -165,15 +169,15 @@ metrics = [json.loads(line) for line in Path("runs/spinexr/train_metrics.jsonl")
 ## Makefile targets
 
 ```bash
-make train          # python scripts/train.py
-make split          # tạo splits trước khi train
+make train    # python scripts/train.py
+make split    # generate train/val/test splits before training
 ```
 
 ---
 
-## Checklist trước khi train lần đầu
+## Pre-flight checklist
 
-- [ ] Dataset đã được chuẩn bị: `make data` (organize → convert → labels → split → validate)
-- [ ] `configs/data.yaml` trỏ đúng `path` tới thư mục data
-- [ ] `wandb login` đã thực hiện (hoặc set `WANDB_API_KEY`)
-- [ ] GPU khả dụng: `device: 0` trong `train.yaml`, hoặc đổi thành `device: cpu` để test
+- [ ] Dataset prepared: `make data` (organize → convert → labels → split → validate)
+- [ ] `configs/data.yaml` points to the correct `path` for your data directory
+- [ ] `wandb login` completed (or `WANDB_API_KEY` set in environment)
+- [ ] GPU available: `device: 0` in `train.yaml`, or change to `device: cpu` for local testing
