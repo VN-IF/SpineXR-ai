@@ -14,6 +14,8 @@ test: splits/test.txt
 
 # 7 lesion classes ("No finding" excluded - no bounding boxes)
 # Images with "No finding" are included as negative samples (empty label files)
+# This list MUST match configs/classes.yaml. The drift test in
+# tests/test_classes_config.py fails if these disagree.
 nc: 7
 names:
   0: Osteophytes
