@@ -39,6 +39,34 @@ def _init_wandb(config: dict) -> None:
     )
 
 
+def _make_last_pt_callback():
+    """Return an on_fit_epoch_end callback that uploads last.pt to W&B artifacts.
+
+    Runs inside on_fit_epoch_end (before ultralytics' on_train_end which calls
+    wandb.finish()), so wandb.run is still active when we log the artifact.
+    We detect the final epoch by schedule OR early-stopping flag.
+    """
+
+    def _on_fit_epoch_end(trainer) -> None:
+        if not _WANDB or wandb.run is None:
+            return
+        is_final = trainer.epoch >= trainer.epochs - 1 or getattr(trainer, "stop", False)
+        if not is_final:
+            return
+        last_pt = Path(trainer.save_dir) / "weights" / "last.pt"
+        if not last_pt.exists():
+            return
+        artifact = wandb.Artifact(
+            name=f"checkpoint-{wandb.run.name}",
+            type="model",
+            metadata={"checkpoint": "last", "epoch": trainer.epoch},
+        )
+        artifact.add_file(str(last_pt), name="last.pt")
+        wandb.log_artifact(artifact)
+
+    return _on_fit_epoch_end
+
+
 def train_model(
     config_path: Path,
     resume: bool = False,
@@ -64,6 +92,8 @@ def train_model(
         config["resume"] = True
 
     model = YOLO(model_name)
+    if _WANDB:
+        model.add_callback("on_fit_epoch_end", _make_last_pt_callback())
     results = model.train(data=data_path, **config)
     return results
 
@@ -83,6 +113,8 @@ def train_prototype(
     _init_wandb({"name": "spinexr_prototype", "wandb_project": "spinexr", "wandb_entity": ""})
 
     model = YOLO("yolov8n.pt")
+    if _WANDB:
+        model.add_callback("on_fit_epoch_end", _make_last_pt_callback())
     results = model.train(
         data=data_yaml,
         epochs=epochs,
