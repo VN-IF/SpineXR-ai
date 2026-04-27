@@ -1,25 +1,53 @@
 #!/usr/bin/env python3
-"""Split the training dataset into train/val sets.
+"""Generate train/val/test splits as path-list text files.
+
+Outputs (under `data/splits/`):
+- `train.txt`, `val.txt`, `test.txt` — one image path per line, relative
+  to `data/` (which matches `path:` in `configs/data.yaml`).
+- `split_info.json` — split metadata (seed, ratios, counts, study lists,
+  dataset checksum) for reproducibility audits.
+
+Why text files instead of copying images:
+- VinDr-SpineXR is ~3 GB after JPG conversion. Copying split-sized
+  duplicates wastes disk for no training benefit; YOLOv8 reads
+  `train: <txt>` natively.
+- Re-splitting with a new seed becomes a few-ms rewrite of three text
+  files instead of a 30 s file copy.
+
+The published VinDr-SpineXR test split (2077 images) is preserved
+intact for paper/benchmark compatibility. We split `train_images`
+(8389) internally into train/val.
 
 Usage:
     python scripts/split_dataset.py
+    python scripts/split_dataset.py --val-fraction 0.1875 --seed 7
 """
 
-import shutil
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
 
 import pandas as pd
 import typer
 import yaml
-from tqdm import tqdm
 
-from spinexr.constants import CONFIGS_DIR, INTERIM_DIR, PROCESSED_DIR, RANDOM_SEED
-from spinexr.data.splitter import split_train_val
+from spinexr.constants import (
+    CONFIGS_DIR,
+    DATA_DIR,
+    INTERIM_DIR,
+    RANDOM_SEED,
+    RAW_DIR,
+)
+from spinexr.data.splitter import split_studies
 
 app = typer.Typer()
 
+SPLITS_DIR = DATA_DIR / "splits"
+
 
 def _default_seed() -> int:
-    """Load seed from configs/train.yaml, fallback to RANDOM_SEED constant."""
+    """Read seed from configs/train.yaml so splits stay aligned with training."""
     train_config = CONFIGS_DIR / "train.yaml"
     if train_config.exists():
         with open(train_config) as f:
@@ -28,52 +56,122 @@ def _default_seed() -> int:
     return RANDOM_SEED
 
 
+def _dataset_checksum() -> str | None:
+    """SHA-256 of `data/raw/SHA256SUMS.txt` as a single 64-char digest.
+
+    Returns None if the manifest is missing (pipeline not fully run).
+    The manifest itself is per-file SHA-256; hashing it gives a single
+    fingerprint that changes iff any source file changes.
+    """
+    sums_path = RAW_DIR / "SHA256SUMS.txt"
+    if not sums_path.exists():
+        return None
+    return hashlib.sha256(sums_path.read_bytes()).hexdigest()
+
+
+def _write_split_txt(path: Path, image_paths: list[str]) -> None:
+    """Write one image path per line. No trailing newline if the list is empty."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(image_paths) + "\n" if image_paths else "")
+
+
+def _to_train_paths(image_ids: list[str]) -> list[str]:
+    return [f"interim/images/train/{i}.jpg" for i in image_ids]
+
+
+def _to_test_paths(image_ids: list[str]) -> list[str]:
+    return [f"interim/images/test/{i}.jpg" for i in image_ids]
+
+
 @app.command()
 def main(
-    val_fraction: float = typer.Option(0.2, help="Validation set fraction"),
+    val_fraction: float = typer.Option(
+        0.2, help="Validation fraction within the published train set"
+    ),
     seed: int = typer.Option(None, help="Random seed (defaults to seed from configs/train.yaml)"),
 ) -> None:
-    """Split train images into train/val by study_id."""
+    """Generate `data/splits/{train,val,test}.txt` and `split_info.json`."""
     if seed is None:
         seed = _default_seed()
 
-    # Load normalized annotations
-    annotations_path = INTERIM_DIR / "annotations_normalized_train.csv"
-    if not annotations_path.exists():
-        typer.echo(f"✗ {annotations_path} not found. Run 'make labels' first.")
-        raise typer.Exit(1)
+    train_anno_path = INTERIM_DIR / "annotations_normalized_train.csv"
+    test_anno_path = INTERIM_DIR / "annotations_normalized_test.csv"
+    train_meta_path = INTERIM_DIR / "metadata_train.csv"
+    test_meta_path = INTERIM_DIR / "metadata_test.csv"
+    for required in (train_anno_path, test_anno_path, train_meta_path, test_meta_path):
+        if not required.exists():
+            typer.echo(f"✗ {required} not found. Run earlier pipeline steps first.")
+            raise typer.Exit(1)
 
-    annotations = pd.read_csv(annotations_path)
+    train_annotations = pd.read_csv(train_anno_path)
+    test_annotations = pd.read_csv(test_anno_path)
+    train_metadata = pd.read_csv(train_meta_path)
+    test_metadata = pd.read_csv(test_meta_path)
 
-    images_dir = INTERIM_DIR / "images" / "train"
-    labels_dir = INTERIM_DIR / "labels" / "train"
+    typer.echo(
+        f"Loaded {len(train_metadata)} train images, {len(test_metadata)} test images "
+        f"(seed={seed}, val_fraction={val_fraction})."
+    )
 
-    if not images_dir.exists():
-        typer.echo(f"✗ {images_dir} not found. Run 'make convert' first.")
-        raise typer.Exit(1)
+    typer.echo("\nSplitting train_images by study_id (stratified by primary lesion) ...")
+    split = split_studies(train_annotations, val_fraction=val_fraction, seed=seed)
 
-    split_train_val(annotations, images_dir, labels_dir, PROCESSED_DIR, val_fraction, seed)
+    # Defensive filter: drop image_ids that are in annotations but not on disk.
+    on_disk_train = set(train_metadata["image_id"].astype(str))
+    train_images = [i for i in split["train_images"] if i in on_disk_train]
+    val_images = [i for i in split["val_images"] if i in on_disk_train]
 
-    # Also copy test set (images + labels) to processed/
-    test_img_src = INTERIM_DIR / "images" / "test"
-    test_img_dst = PROCESSED_DIR / "images" / "test"
-    if test_img_src.exists() and not any(test_img_dst.glob("*.jpg")):
-        test_img_dst.mkdir(parents=True, exist_ok=True)
-        test_files = sorted(test_img_src.glob("*.jpg"))
-        for f in tqdm(test_files, desc="Copying test images", unit="file"):
-            shutil.copy2(str(f), str(test_img_dst / f.name))
-        typer.echo(f"  Copied {len(test_files)} test images")
+    test_image_ids = sorted(test_metadata["image_id"].astype(str).tolist())
+    test_study_ids = sorted(test_annotations["study_id"].unique().tolist())
 
-    test_lbl_src = INTERIM_DIR / "labels" / "test"
-    test_lbl_dst = PROCESSED_DIR / "labels" / "test"
-    if test_lbl_src.exists() and not any(test_lbl_dst.glob("*.txt")):
-        test_lbl_dst.mkdir(parents=True, exist_ok=True)
-        label_files = sorted(test_lbl_src.glob("*.txt"))
-        for f in tqdm(label_files, desc="Copying test labels", unit="file"):
-            shutil.copy2(str(f), str(test_lbl_dst / f.name))
-        typer.echo(f"  Copied {len(label_files)} test labels")
+    SPLITS_DIR.mkdir(parents=True, exist_ok=True)
+    _write_split_txt(SPLITS_DIR / "train.txt", _to_train_paths(train_images))
+    _write_split_txt(SPLITS_DIR / "val.txt", _to_train_paths(val_images))
+    _write_split_txt(SPLITS_DIR / "test.txt", _to_test_paths(test_image_ids))
 
-    typer.echo("\n✓ Dataset split complete!")
+    n_total = len(train_images) + len(val_images) + len(test_image_ids)
+    info = {
+        "created_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "seed": seed,
+        "val_fraction_within_published_train": val_fraction,
+        "n_images": {
+            "train": len(train_images),
+            "val": len(val_images),
+            "test": len(test_image_ids),
+        },
+        "n_studies": {
+            "train": len(split["train_studies"]),
+            "val": len(split["val_studies"]),
+            "test": len(test_study_ids),
+        },
+        "ratio": {
+            "train": round(len(train_images) / n_total, 4) if n_total else 0.0,
+            "val": round(len(val_images) / n_total, 4) if n_total else 0.0,
+            "test": round(len(test_image_ids) / n_total, 4) if n_total else 0.0,
+        },
+        "dataset_checksum_sha256": _dataset_checksum(),
+        "studies": {
+            "train": split["train_studies"],
+            "val": split["val_studies"],
+            "test": test_study_ids,
+        },
+    }
+    (SPLITS_DIR / "split_info.json").write_text(json.dumps(info, indent=2))
+
+    typer.echo("\n✓ Splits written to data/splits/:")
+    typer.echo(
+        f"  train.txt: {info['n_images']['train']} images "
+        f"({info['n_studies']['train']} studies, ratio={info['ratio']['train']:.4f})"
+    )
+    typer.echo(
+        f"  val.txt:   {info['n_images']['val']} images "
+        f"({info['n_studies']['val']} studies, ratio={info['ratio']['val']:.4f})"
+    )
+    typer.echo(
+        f"  test.txt:  {info['n_images']['test']} images "
+        f"({info['n_studies']['test']} studies, ratio={info['ratio']['test']:.4f})"
+    )
+    typer.echo(f"  split_info.json: {SPLITS_DIR / 'split_info.json'}")
 
 
 if __name__ == "__main__":
