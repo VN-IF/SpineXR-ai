@@ -82,6 +82,51 @@ class TestVindrToYolo:
         assert line is None
         assert error is not None and "unknown" in error.lower()
 
+    def test_subpixel_filter_drops_box_below_threshold(self):
+        # 5 px shorter side, scale 0.5 -> 2.5 px after resize, below default 4 px floor.
+        row = pd.Series(
+            {
+                "lesion_type": "Osteophytes",
+                "xmin": 100.0,
+                "ymin": 100.0,
+                "xmax": 105.0,
+                "ymax": 200.0,
+            }
+        )
+        line, error = vindr_to_yolo(row, 1000, 1000, resize_scale=0.5)
+        assert line is None
+        assert error is not None and error.startswith("filter:")
+
+    def test_subpixel_filter_disabled_with_zero_threshold(self):
+        # Same tiny box, but min_resized_px=0 disables the filter.
+        row = pd.Series(
+            {
+                "lesion_type": "Osteophytes",
+                "xmin": 100.0,
+                "ymin": 100.0,
+                "xmax": 105.0,
+                "ymax": 200.0,
+            }
+        )
+        line, error = vindr_to_yolo(row, 1000, 1000, resize_scale=0.5, min_resized_px=0.0)
+        assert line is not None
+        assert error is None
+
+    def test_subpixel_filter_keeps_box_above_threshold(self):
+        # 20 px shorter side at scale 0.5 -> 10 px, well above the 4 px floor.
+        row = pd.Series(
+            {
+                "lesion_type": "Osteophytes",
+                "xmin": 100.0,
+                "ymin": 100.0,
+                "xmax": 200.0,
+                "ymax": 120.0,
+            }
+        )
+        line, error = vindr_to_yolo(row, 1000, 1000, resize_scale=0.5)
+        assert line is not None
+        assert error is None
+
     def test_all_class_ids(self):
         from spinexr.constants import LESION_CLASSES
 
@@ -166,17 +211,26 @@ class TestErrorLog:
                 {  # valid
                     "image_id": "img001",
                     "lesion_type": "Osteophytes",
-                    "xmin": 100.0, "ymin": 100.0, "xmax": 200.0, "ymax": 200.0,
+                    "xmin": 100.0,
+                    "ymin": 100.0,
+                    "xmax": 200.0,
+                    "ymax": 200.0,
                 },
                 {  # NaN -> error
                     "image_id": "img001",
                     "lesion_type": "Osteophytes",
-                    "xmin": float("nan"), "ymin": 50.0, "xmax": 80.0, "ymax": 90.0,
+                    "xmin": float("nan"),
+                    "ymin": 50.0,
+                    "xmax": 80.0,
+                    "ymax": 90.0,
                 },
                 {  # inverted -> error
                     "image_id": "img002",
                     "lesion_type": "Osteophytes",
-                    "xmin": 300.0, "ymin": 100.0, "xmax": 200.0, "ymax": 200.0,
+                    "xmin": 300.0,
+                    "ymin": 100.0,
+                    "xmax": 200.0,
+                    "ymax": 200.0,
                 },
             ]
         )
@@ -196,13 +250,61 @@ class TestErrorLog:
         for row in rows[1:]:
             assert row[2]
 
+    def test_filtered_subpixel_does_not_count_as_error(self, tmp_dir):
+        # 1 valid bbox + 1 sub-pixel bbox (5x100 px at scale 0.5 -> 2.5 px shorter side).
+        annotations = pd.DataFrame(
+            [
+                {
+                    "image_id": "img001",
+                    "lesion_type": "Osteophytes",
+                    "xmin": 100.0,
+                    "ymin": 100.0,
+                    "xmax": 200.0,
+                    "ymax": 200.0,
+                },
+                {
+                    "image_id": "img001",
+                    "lesion_type": "Osteophytes",
+                    "xmin": 50.0,
+                    "ymin": 50.0,
+                    "xmax": 55.0,
+                    "ymax": 150.0,
+                },
+            ]
+        )
+        # orig 2000, new 1000 -> scale 0.5
+        metadata = pd.DataFrame(
+            [
+                {
+                    "image_id": "img001",
+                    "orig_width": 2000,
+                    "orig_height": 2000,
+                    "new_width": 1000,
+                    "new_height": 1000,
+                }
+            ]
+        )
+        errors_path = tmp_dir / "labels_errors.csv"
+        stats = generate_yolo_labels(
+            annotations, metadata, tmp_dir / "labels", errors_path=errors_path
+        )
+
+        assert stats["errors"] == 0
+        assert stats["filtered_subpixel"] == 1
+        assert not errors_path.exists(), "Sub-pixel filter is not an error — no log expected"
+        # The valid bbox still made it into the label file.
+        assert (tmp_dir / "labels" / "img001.txt").read_text().strip() != ""
+
     def test_clean_run_removes_stale_log(self, tmp_dir):
         annotations = pd.DataFrame(
             [
                 {
                     "image_id": "img001",
                     "lesion_type": "Osteophytes",
-                    "xmin": 100.0, "ymin": 100.0, "xmax": 200.0, "ymax": 200.0,
+                    "xmin": 100.0,
+                    "ymin": 100.0,
+                    "xmax": 200.0,
+                    "ymax": 200.0,
                 },
             ]
         )
