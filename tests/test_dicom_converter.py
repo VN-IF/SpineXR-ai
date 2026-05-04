@@ -7,7 +7,12 @@ import pydicom
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid
 
-from spinexr.data.dicom_converter import apply_clahe, convert_directory, resize_longest_side
+from spinexr.data.dicom_converter import (
+    apply_clahe,
+    convert_directory,
+    read_dicom_as_array,
+    resize_longest_side,
+)
 
 
 def _write_test_dicom(path, width=64, height=64, seed=42):
@@ -36,6 +41,72 @@ def _write_test_dicom(path, width=64, height=64, seed=42):
     ds.PixelData = rng.integers(0, 256, size=(height, width), dtype=np.uint8).tobytes()
 
     ds.save_as(str(path), enforce_file_format=True)
+
+
+def _write_outlier_dicom(path, size=64, normal_low=50, normal_high=100, outlier=4095, seed=42):
+    """DICOM with mostly-uniform pixels + one saturated outlier, no VOI tags.
+
+    With raw min/max normalization the outlier pulls pmax to 4095 and the
+    50–100 range is crushed into ~3 8-bit codes. With percentile clipping,
+    the outlier is discarded and the normal range spans most of [0, 255].
+    """
+    file_meta = FileMetaDataset()
+    file_meta.MediaStorageSOPClassUID = pydicom.uid.UID("1.2.840.10008.5.1.4.1.1.7")
+    file_meta.MediaStorageSOPInstanceUID = generate_uid()
+    file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+
+    ds = Dataset()
+    ds.file_meta = file_meta
+    ds.SOPClassUID = file_meta.MediaStorageSOPClassUID
+    ds.SOPInstanceUID = file_meta.MediaStorageSOPInstanceUID
+    ds.Modality = "DX"
+    ds.Rows = size
+    ds.Columns = size
+    ds.BitsAllocated = 16
+    ds.BitsStored = 12
+    ds.HighBit = 11
+    ds.PixelRepresentation = 0
+    ds.SamplesPerPixel = 1
+    ds.PhotometricInterpretation = "MONOCHROME2"
+    # Deliberately omit WindowCenter/Width so apply_voi_lut returns raw pixels.
+
+    rng = np.random.default_rng(seed)
+    pixel = rng.integers(normal_low, normal_high + 1, size=(size, size), dtype=np.uint16)
+    pixel[0, 0] = outlier
+    ds.PixelData = pixel.tobytes()
+
+    ds.save_as(str(path), enforce_file_format=True)
+
+
+class TestPercentileNormalization:
+    def test_single_outlier_does_not_crush_normal_range(self, tmp_dir):
+        path = tmp_dir / "outlier.dicom"
+        _write_outlier_dicom(path, normal_low=50, normal_high=100, outlier=4095)
+
+        img = read_dicom_as_array(path)
+
+        # Mask the outlier corner; everything else is the "normal" tissue range.
+        body = img.copy()
+        body[0, 0] = 0
+        normal = body[1:].ravel()  # exclude the row containing the outlier mask
+
+        # With raw min/max, pixel value 75 maps to (75 - 50) / (4095 - 50) * 255 ≈ 1.6
+        # → median would land near 0. Percentile clip lifts it well above that.
+        median = float(np.median(normal))
+        assert median > 100, (
+            f"Normal range was crushed by the outlier: median={median:.1f} "
+            "(expected > 100 with percentile clipping)"
+        )
+
+    def test_uniform_image_does_not_crash(self, tmp_dir):
+        # All pixels equal → pmin == pmax; the function returns zeros, not NaN.
+        path = tmp_dir / "uniform.dicom"
+        _write_outlier_dicom(path, normal_low=128, normal_high=128, outlier=128)
+
+        img = read_dicom_as_array(path)
+
+        assert img.dtype == np.uint8
+        assert (img == 0).all(), "Uniform input should produce a zero array"
 
 
 class TestCLAHE:

@@ -84,7 +84,9 @@ def read_dicom_as_array(dicom_path: Path) -> np.ndarray:
     Steps:
     1. Apply VOI LUT for proper windowing (with sanitized window tags)
     2. Handle MONOCHROME1 (invert if needed)
-    3. Normalize to [0, 255] uint8
+    3. Normalize to [0, 255] uint8 using percentile clipping (robust to
+       single-pixel outliers like cosmic-ray hits or metal saturation —
+       relevant when VOI LUT was dropped by `_sanitize_voi_tags`)
     """
     ds = pydicom.dcmread(dicom_path)
     _sanitize_voi_tags(ds)
@@ -94,9 +96,12 @@ def read_dicom_as_array(dicom_path: Path) -> np.ndarray:
     if getattr(ds, "PhotometricInterpretation", "MONOCHROME2") == "MONOCHROME1":
         pixel_array = pixel_array.max() - pixel_array
 
-    # Normalize to [0, 255]
-    pmin, pmax = pixel_array.min(), pixel_array.max()
+    # Percentile clip discards the top/bottom 1% before linear scaling, so a
+    # single saturated pixel (metal implant, dead pixel) cannot collapse the
+    # bone–tissue range into a handful of 8-bit codes.
+    pmin, pmax = np.percentile(pixel_array, [1, 99])
     if pmax > pmin:
+        pixel_array = np.clip(pixel_array, pmin, pmax)
         pixel_array = (pixel_array - pmin) / (pmax - pmin) * 255.0
     else:
         pixel_array = np.zeros_like(pixel_array)
