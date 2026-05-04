@@ -79,6 +79,16 @@ Converts X-rays from the medical DICOM format to standard JPG, applying preproce
 4. **CLAHE** (Contrast Limited Adaptive Histogram Equalization) — boosts local contrast so small lesions become visible without saturating bright regions.
 5. **Aspect-preserving resize** to `target_size` (letterbox).
 
+### Robust normalization note (percentile clip)
+
+`apply_voi_lut` runs before normalization. The `_sanitize_voi_tags` guard can drop WindowCenter/WindowWidth (and VOILUTFunction) if tags are malformed. In that case `apply_voi_lut` is a pass-through and we normalize the raw pixel data. VinDr has 284 such files (per the review doc).
+
+- With raw 12-bit data, a single saturated pixel can push `pmax` to 4095, compressing the rest of the image if min/max scaling is used.
+- Percentile clipping avoids this collapse while adding about 10 ms per file; 10,466 files / 8 workers is about 13 seconds total, which is negligible.
+- This is standard in medical imaging; downside is near zero.
+- The "10-20% improvement" estimate in the review doc is a hypothesis, not a measurement. It should be verified via the P0 #3 visual QA. The fix still holds even if the real gain is only 5%.
+- Caveat to check in CLAHE QA: surgical implant metal pixels can land in the top 1% and be clipped to `pmax`, making implants appear uniformly white. This is consistent with how CLAHE treats implants, but should be validated visually.
+
 ### Why save original dimensions to metadata?
 
 **Critical for the next `labels` step.** VinDr annotations use pixel coordinates of the original DICOM. Once we resize to JPG, pixel coordinates no longer match. YOLO uses **normalized coords [0,1]**, so we normalize using the original dimension — the result stays valid regardless of resize.
