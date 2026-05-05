@@ -78,6 +78,62 @@ def _write_outlier_dicom(path, size=64, normal_low=50, normal_high=100, outlier=
     ds.save_as(str(path), enforce_file_format=True)
 
 
+def _write_monochrome1_dicom(path, size=64, bright_intent=100, dark_intent=4000):
+    """DICOM with PhotometricInterpretation=MONOCHROME1 and a 2-region pattern.
+
+    In MONOCHROME1, low pixel values are intended to be displayed as BRIGHT.
+    Our converter inverts via `pixel.max() - pixel` before normalization, so
+    the bright-intent half should end up high in the uint8 output, and the
+    dark-intent half low. 988 / 10,466 (9.4%) of VinDr files take this path.
+    """
+    file_meta = FileMetaDataset()
+    file_meta.MediaStorageSOPClassUID = pydicom.uid.UID("1.2.840.10008.5.1.4.1.1.7")
+    file_meta.MediaStorageSOPInstanceUID = generate_uid()
+    file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+
+    ds = Dataset()
+    ds.file_meta = file_meta
+    ds.SOPClassUID = file_meta.MediaStorageSOPClassUID
+    ds.SOPInstanceUID = file_meta.MediaStorageSOPInstanceUID
+    ds.Modality = "DX"
+    ds.Rows = size
+    ds.Columns = size
+    ds.BitsAllocated = 16
+    ds.BitsStored = 12
+    ds.HighBit = 11
+    ds.PixelRepresentation = 0
+    ds.SamplesPerPixel = 1
+    ds.PhotometricInterpretation = "MONOCHROME1"  # triggers inversion
+
+    pixel = np.zeros((size, size), dtype=np.uint16)
+    pixel[: size // 2, :] = bright_intent  # low value -> bright on display
+    pixel[size // 2 :, :] = dark_intent  # high value -> dark on display
+    ds.PixelData = pixel.tobytes()
+
+    ds.save_as(str(path), enforce_file_format=True)
+
+
+class TestMonochrome1Inversion:
+    def test_bright_intent_pixels_end_up_bright(self, tmp_dir):
+        # 9.4% of VinDr files are MONOCHROME1; without the inversion the bone
+        # would render on a bright background and the model would silently
+        # train on negatives of those images. This test pins down the path.
+        path = tmp_dir / "mono1.dicom"
+        _write_monochrome1_dicom(path)
+        img = read_dicom_as_array(path)
+
+        size = img.shape[0]
+        top_mean = img[: size // 2].mean()  # was bright-intent (pixel value 100)
+        bottom_mean = img[size // 2 :].mean()  # was dark-intent (pixel value 4000)
+
+        assert (
+            top_mean > bottom_mean
+        ), f"MONOCHROME1 inversion did not fire: top={top_mean:.0f}, bottom={bottom_mean:.0f}"
+        # Tighter check: bright-intent half should saturate near white, dark near black.
+        assert top_mean >= 200, f"Bright-intent not bright enough: {top_mean:.0f}"
+        assert bottom_mean <= 50, f"Dark-intent not dark enough: {bottom_mean:.0f}"
+
+
 class TestPercentileNormalization:
     def test_single_outlier_does_not_crush_normal_range(self, tmp_dir):
         path = tmp_dir / "outlier.dicom"
