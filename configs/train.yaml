@@ -8,7 +8,7 @@
 # Model — YOLO11s: 9.4M params, batch=8 fits 8GB VRAM with AMP
 model: yolo11s.pt
 data: configs/data.yaml
-epochs: 200                # ↑ from 150 — model needs longer to converge with mosaic
+epochs: 150             # ↑ from 150 — model needs longer to converge with mosaic
 patience: 40
 batch: 8                   # ↑↑ from prior YOLO11x batch=2 — biggest single fix
 imgsz: 1024
