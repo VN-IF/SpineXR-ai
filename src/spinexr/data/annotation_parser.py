@@ -26,14 +26,27 @@ def vindr_to_yolo(
     row: pd.Series,
     img_width: int,
     img_height: int,
+    resize_scale: float = 1.0,
+    min_resized_px: float = 0.0,
 ) -> tuple[str | None, str | None]:
     """Convert a single VinDr annotation row to a YOLO label line.
+
+    `resize_scale` and `min_resized_px` together gate an OPTIONAL sub-pixel
+    filter (EDA §5.1 / §5.2): a bbox whose shorter side is below
+    `min_resized_px` after the same resize used in `make convert` would
+    not bind to YOLOv8's stride-8 anchors. Default is 0 (filter disabled)
+    because (a) the filter is applied uniformly to train AND val labels,
+    which would inflate val mAP by hiding hard cases; (b) `multi_scale=true`
+    in training already varies image scale 0.5-1.5×, so a static threshold
+    cannot meaningfully gate sub-pixel behaviour. Pass min_resized_px > 0
+    to enable for offline experiments only.
 
     Returns:
         (line, error). Exactly one of three shapes:
         - (yolo_string, None): successful conversion.
         - (None, None): silent skip — "No finding" row, no bbox to emit.
-        - (None, "<reason>"): bbox is invalid; caller should log it.
+        - (None, "<reason>"): bbox is invalid OR was filtered. Caller can
+          distinguish the two by the "filter:" prefix on filtered reasons.
     """
     lesion_type = row["lesion_type"]
     if lesion_type == "No finding":
@@ -50,6 +63,14 @@ def vindr_to_yolo(
 
     if xmax <= xmin or ymax <= ymin:
         return None, f"degenerate bbox: ({xmin},{ymin})-({xmax},{ymax})"
+
+    if min_resized_px > 0 and resize_scale > 0:
+        shorter_resized = min(xmax - xmin, ymax - ymin) * resize_scale
+        if shorter_resized < min_resized_px:
+            return (
+                None,
+                f"filter: sub-pixel after resize ({shorter_resized:.2f} px < {min_resized_px})",
+            )
 
     x_center = (xmin + xmax) / (2.0 * img_width)
     y_center = (ymin + ymax) / (2.0 * img_height)
@@ -73,6 +94,7 @@ def generate_yolo_labels(
     metadata: pd.DataFrame,
     output_dir: Path,
     errors_path: Path | None = None,
+    min_resized_px: float = 0.0,
 ) -> dict[str, int]:
     """Generate YOLO .txt label files from normalized annotations.
 
@@ -89,16 +111,29 @@ def generate_yolo_labels(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    dims = {
-        row["image_id"]: (int(row["orig_width"]), int(row["orig_height"]))
-        for _, row in metadata.iterrows()
-    }
+    has_resize_dims = {"new_width", "new_height"}.issubset(metadata.columns)
+    dims: dict[str, tuple[int, int, float]] = {}
+    for _, row in metadata.iterrows():
+        ow, oh = int(row["orig_width"]), int(row["orig_height"])
+        if has_resize_dims:
+            nw, nh = int(row["new_width"]), int(row["new_height"])
+            scale = max(nw, nh) / max(ow, oh) if max(ow, oh) > 0 else 1.0
+        else:
+            scale = 1.0  # no metadata.new_* → treat as identity (filter still works on orig px)
+        dims[row["image_id"]] = (ow, oh, scale)
 
     grouped = annotations.groupby("image_id")
     all_image_ids = set(metadata["image_id"].unique())
     annotated_image_ids = set(annotations["image_id"].unique())
 
-    stats = {"total": 0, "with_lesions": 0, "empty": 0, "skipped_no_dims": 0, "errors": 0}
+    stats = {
+        "total": 0,
+        "with_lesions": 0,
+        "empty": 0,
+        "skipped_no_dims": 0,
+        "errors": 0,
+        "filtered_subpixel": 0,
+    }
     errors: list[tuple[str, str, str]] = []  # (image_id, lesion_type, reason)
 
     for image_id in tqdm(all_image_ids, desc="Generating YOLO labels"):
@@ -106,16 +141,21 @@ def generate_yolo_labels(
             stats["skipped_no_dims"] += 1
             continue
 
-        img_w, img_h = dims[image_id]
+        img_w, img_h, scale = dims[image_id]
         label_path = output_dir / f"{image_id}.txt"
 
         if image_id in annotated_image_ids:
             group = grouped.get_group(image_id)
             lines = []
             for _, row in group.iterrows():
-                line, error = vindr_to_yolo(row, img_w, img_h)
+                line, error = vindr_to_yolo(
+                    row, img_w, img_h, resize_scale=scale, min_resized_px=min_resized_px
+                )
                 if error is not None:
-                    errors.append((image_id, str(row.get("lesion_type", "")), error))
+                    if error.startswith("filter:"):
+                        stats["filtered_subpixel"] += 1
+                    else:
+                        errors.append((image_id, str(row.get("lesion_type", "")), error))
                 if line is not None:
                     lines.append(line)
 
@@ -147,6 +187,8 @@ def generate_yolo_labels(
     print(f"  Empty (negative samples): {stats['empty']}")
     if stats["skipped_no_dims"]:
         print(f"  ⚠ Skipped (no dimensions): {stats['skipped_no_dims']}")
+    if stats["filtered_subpixel"]:
+        print(f"  Filtered (sub-pixel after resize): {stats['filtered_subpixel']}")
     if errors:
         log_hint = f" (log: {errors_path})" if errors_path is not None else ""
         print(f"  ⚠ Invalid bboxes: {len(errors)}{log_hint}")

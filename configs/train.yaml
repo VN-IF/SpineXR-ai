@@ -1,58 +1,93 @@
-# SpineXR YOLOv8 Training Hyperparameters
-# Optimized for medical X-ray imaging
+# SpineXR YOLO11s Training — RTX 4060 8GB local
+# First run with YOLO11s on VinDr-SpineXR (10,466 images, 7 lesion classes,
+# class imbalance up to ~46×). Tuned for 8GB VRAM via batch=8 + AMP.
 
-# Model
-model: yolov8m.pt
+# ============================================================
+# Model & data
+# ============================================================
+model: yolo11s.pt          # 9.4M params, fits batch=8 @ imgsz=1024 with AMP
 data: configs/data.yaml
 epochs: 150
-patience: 30
-batch: 16
+patience: 25               # < (epochs - close_mosaic) so early stop only fires
+                           # AFTER mosaic-off phase, never during it.
+batch: 8
 imgsz: 1024
 device: 0
-seed: 42         # Reproducibility — fixed for all training runs
+seed: 42
+deterministic: false       # set true for byte-identical reproducibility (slower)
 
+# ============================================================
 # Optimizer
+# ============================================================
 optimizer: AdamW
-lr0: 0.001
-lrf: 0.01
+lr0: 0.0008                # gentle for AdamW + small batch
+lrf: 0.005
 weight_decay: 0.0005
 warmup_epochs: 5
 warmup_momentum: 0.8
+cos_lr: true
+nbs: 64                    # ultralytics auto-computes accumulate = nbs/batch = 8.
+                           # NOTE: BatchNorm still sees only 8 samples/forward —
+                           # gradient accumulation does NOT fix BN noise.
 
 # ============================================================
-# Augmentation (CONSERVATIVE for medical imaging)
+# Loss weights
 # ============================================================
-# X-ray images are grayscale — no color augmentations
+# `cls` is a GLOBAL multiplier on classification loss, not a per-class weight.
+# Bumping it does NOT directly rebalance 46× class imbalance — it only makes
+# classification gradient stronger relative to box/dfl. For real rare-class
+# rescue we'd need oversampling at the dataloader level (TODO in splitter).
+box: 7.5                   # default
+cls: 1.5                   # 3× default — favours classification over localisation,
+                           # accepting that rare-class recall may still trail.
+dfl: 1.5                   # default
+
+# ============================================================
+# Augmentation — medically conservative
+# ============================================================
 hsv_h: 0.0
 hsv_s: 0.0
-hsv_v: 0.15
+hsv_v: 0.2
 
-# Geometric — very conservative (anatomy is orientation-sensitive)
-degrees: 5.0
-translate: 0.1
-scale: 0.2
+degrees: 8.0
+translate: 0.15
+scale: 0.4
 shear: 0.0
 perspective: 0.0
 
-# Flips
-flipud: 0.0       # NEVER flip vertically (spine has up/down semantics)
-fliplr: 0.5       # Horizontal flip is safe
+flipud: 0.0                # NEVER — spine has up/down semantics
+fliplr: 0.5
 
-# DISABLED — these destroy anatomical context in medical images
-mosaic: 0.0
-mixup: 0.0
-copy_paste: 0.0
+erasing: 0.0               # OFF — random erasing can wipe the lesion itself
+                           # on rare-class samples (one lesion / image is common).
+
+# Mosaic only — copy_paste needs polygon masks (we have detection only,
+# so it would be a silent no-op in ultralytics 8.4+).
+mosaic: 0.3                # light; preserves enough anatomy in most tiles
+close_mosaic: 30           # disable mosaic in last 30 epochs.
+                           # Combined with patience: 25 above, early stop
+                           # can only trigger inside the clean-distribution phase.
+mixup: 0.1                 # very light; regularisation only
+
+# Multi-scale training — improves generalisation across lesion sizes
+multi_scale: true
 
 # ============================================================
-# Loss tuning for class imbalance
-# ============================================================
-fl_gamma: 1.5     # Focal loss gamma (helps with Osteophytes dominance)
-
-# ============================================================
-# Logging and checkpoints
+# I/O and system — 32GB RAM, 10-core i5-12600KF
 # ============================================================
 project: runs
-name: spinexr
-exist_ok: true
+name: spinexr_yolo11s
+exist_ok: false            # don't overwrite an existing run
 plots: true
 save_period: 10
+amp: true                  # mandatory for 8GB VRAM
+
+cache: ram                 # 3GB JPG dataset fits → 2-3× faster dataloader
+workers: 4                 # ↓ from 8: with cache=ram on Windows, each spawned
+                           # worker can copy the cache; 4 is safer on 32GB RAM.
+
+# ============================================================
+# Experiment tracking
+# ============================================================
+wandb_project: spinexr
+wandb_entity: ""

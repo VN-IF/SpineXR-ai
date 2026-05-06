@@ -66,6 +66,7 @@ desktop.ini
 *.tar.gz
 *.tar.bz2
 *.7z
+.claude
 
 # === Logs ===
 *.log
