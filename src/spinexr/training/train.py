@@ -17,13 +17,19 @@ except ImportError:
     _WANDB = False
 
 
-def _init_wandb(config: dict) -> None:
+def _init_wandb(config: dict, resume: bool = False) -> None:
     """Initialize W&B run with full hyperparameter config.
 
     Pops wandb_project and wandb_entity from config in-place so they are not
     forwarded to ultralytics model.train().  When wandb is not installed the
     keys are still popped (so ultralytics never sees them) and the function
     returns silently.
+
+    Persists the W&B run id under the same directory ultralytics uses for
+    its checkpoints. With `resume=True` we feed the recorded id back to
+    wandb so the training continues in the SAME UI run rather than being
+    split into a new one (`resume="allow"` without an id silently creates
+    a new run, breaking loss-curve and mAP continuity).
     """
     wb_project = config.pop("wandb_project", "spinexr")
     wb_entity = config.pop("wandb_entity", None) or None  # "" -> None
@@ -31,13 +37,24 @@ def _init_wandb(config: dict) -> None:
     if not _WANDB:
         return
 
-    wandb.init(
+    project_dir = Path(config.get("project", "runs"))
+    name = config.get("name", "spinexr")
+    id_file = project_dir / name / "wandb_id.txt"
+    run_id = (id_file.read_text().strip() or None) if (resume and id_file.exists()) else None
+
+    run = wandb.init(
         project=wb_project,
         entity=wb_entity,
-        name=config.get("name", "spinexr"),
+        name=name,
         config=dict(config),
+        id=run_id,
         resume="allow",
     )
+
+    if run is not None and run_id is None:
+        # First-time init — record the run id for any future resume.
+        id_file.parent.mkdir(parents=True, exist_ok=True)
+        id_file.write_text(run.id)
 
 
 def _make_last_pt_callback():
@@ -126,7 +143,7 @@ def train_model(
     seed = int(config.get("seed", RANDOM_SEED))
     set_seed(seed)
 
-    _init_wandb(config)  # pops wandb_project / wandb_entity; inits run
+    _init_wandb(config, resume=resume)  # pops wandb_project / wandb_entity; inits run
 
     model_name = config.pop("model", "yolov8m.pt")
     data_path = config.pop("data", "configs/data.yaml")
