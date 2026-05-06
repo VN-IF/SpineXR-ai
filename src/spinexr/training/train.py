@@ -143,11 +143,7 @@ def train_model(
     seed = int(config.get("seed", RANDOM_SEED))
     set_seed(seed)
 
-    _init_wandb(config, resume=resume)  # pops wandb_project / wandb_entity; inits run
-
-    model_name = config.pop("model", "yolov8m.pt")
-    data_path = config.pop("data", "configs/data.yaml")
-
+    checkpoint: Path | None = None
     if resume:
         # ultralytics requires the checkpoint file to be passed as the model,
         # not the base weights — YOLO("yolov8m.pt") + resume=True is a no-op.
@@ -163,8 +159,15 @@ def train_model(
                 f"Cannot resume: checkpoint not found at {checkpoint}.\n"
                 "Run training first, or pass --weights with an explicit path."
             )
-        model_name = str(checkpoint)
         config["resume"] = True
+
+    _init_wandb(config, resume=resume)  # pops wandb_project / wandb_entity; inits run
+
+    model_name = config.pop("model", "yolov8m.pt")
+    data_path = config.pop("data", "configs/data.yaml")
+
+    if resume and checkpoint is not None:
+        model_name = str(checkpoint)
 
     project_dir = Path(config.get("project", "runs"))
     name = config.get("name", "spinexr")
