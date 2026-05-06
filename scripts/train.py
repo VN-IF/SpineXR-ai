@@ -11,21 +11,10 @@ Usage:
 from pathlib import Path
 
 import typer
-import yaml
 
-from spinexr.constants import CONFIGS_DIR, RANDOM_SEED
-from spinexr.utils import set_seed
+from spinexr.constants import CONFIGS_DIR
 
 app = typer.Typer()
-
-
-def _load_seed(config_path: Path) -> int:
-    """Load seed from training config, fallback to RANDOM_SEED constant."""
-    if config_path.exists():
-        with open(config_path) as f:
-            config = yaml.safe_load(f) or {}
-        return int(config.get("seed", RANDOM_SEED))
-    return RANDOM_SEED
 
 
 @app.command()
@@ -39,15 +28,16 @@ def main(
     ),
 ) -> None:
     """Train YOLOv8 for spine X-ray abnormality detection."""
-    seed = _load_seed(config)
-    set_seed(seed)
-    typer.echo(f"🌱 Random seed set to {seed}")
+    if prototype:
+        typer.echo(f"🌱 Prototype uses seed/data from {config}")
+    else:
+        typer.echo(f"🌱 Seed will be loaded from {config}")
 
     if prototype:
         typer.echo("🚀 Prototype mode: YOLOv8n, 50 epochs")
         from spinexr.training.train import train_prototype
 
-        train_prototype()
+        train_prototype(config_path=config)
     else:
         typer.echo(f"🚀 Training from config: {config}")
         from spinexr.training.train import train_model

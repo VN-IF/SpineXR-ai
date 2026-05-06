@@ -18,7 +18,7 @@ except ImportError:
     _WANDB = False
 
 
-def _init_wandb(config: dict, resume: bool = False) -> None:
+def _init_wandb(config: dict, resume: bool = False, run_dir: Path | None = None) -> None:
     """Initialize W&B run with full hyperparameter config.
 
     Pops wandb_project and wandb_entity from config in-place so they are not
@@ -38,9 +38,14 @@ def _init_wandb(config: dict, resume: bool = False) -> None:
     if not _WANDB:
         return
 
+    if run_dir is not None:
+        config["project"] = str(run_dir.parent)
+        config["name"] = run_dir.name
+
     project_dir = Path(config.get("project", "runs"))
     name = config.get("name", "spinexr")
-    id_file = project_dir / name / "wandb_id.txt"
+    run_dir = run_dir or (project_dir / name)
+    id_file = run_dir / "wandb_id.txt"
     run_id = (id_file.read_text().strip() or None) if (resume and id_file.exists()) else None
 
     run = wandb.init(
@@ -125,6 +130,14 @@ def _make_metrics_log_callback(log_path: Path):
     return _on_fit_epoch_end
 
 
+def _resolve_data_path(data_path: str | Path, config_path: Path | None = None) -> str:
+    path = Path(data_path)
+    if not path.is_absolute():
+        base_dir = config_path.parent if config_path is not None else Path.cwd()
+        path = (base_dir / path).resolve()
+    return str(path)
+
+
 def train_model(
     config_path: Path,
     resume: bool = False,
@@ -142,9 +155,11 @@ def train_model(
         config = yaml.safe_load(f)
 
     seed = int(config.get("seed", RANDOM_SEED))
-    set_seed(seed)
+    deterministic = bool(config.get("deterministic", False))
+    set_seed(seed, deterministic=deterministic)
 
     checkpoint: Path | None = None
+    run_dir: Path | None = None
     if resume:
         # ultralytics requires the checkpoint file to be passed as the model,
         # not the base weights — YOLO("yolov8m.pt") + resume=True is a no-op.
@@ -160,12 +175,25 @@ def train_model(
                 f"Cannot resume: checkpoint not found at {checkpoint}.\n"
                 "Run training first, or pass --weights with an explicit path."
             )
+        run_dir = checkpoint.parent.parent
+        expected_run_dir = Path(config.get("project", "runs")) / config.get("name", "spinexr")
+        if expected_run_dir.resolve() != run_dir.resolve():
+            config["project"] = str(run_dir.parent)
+            config["name"] = run_dir.name
         config["resume"] = True
 
-    _init_wandb(config, resume=resume)  # pops wandb_project / wandb_entity; inits run
+    _init_wandb(
+        config,
+        resume=resume,
+        run_dir=run_dir,
+    )  # pops wandb_project / wandb_entity; inits run
 
     model_name = config.pop("model", "yolov8m.pt")
-    data_path = config.pop("data", "configs/data.yaml")
+    data_path = _resolve_data_path(
+        config.pop("data", "configs/data.yaml"),
+        config_path,
+    )
+    config.pop("deterministic", None)
 
     if resume and checkpoint is not None:
         model_name = str(checkpoint)
@@ -187,12 +215,23 @@ def train_prototype(
     epochs: int = 50,
     imgsz: int = 1024,
     seed: int = RANDOM_SEED,
+    config_path: Path | None = None,
 ) -> None:
     """Quick training run on prototype subset (Week 1).
 
     Uses YOLOv8n (nano) for fast iteration.
     """
-    set_seed(seed)
+    deterministic = False
+    if config_path is not None:
+        with open(config_path) as f:
+            config = yaml.safe_load(f) or {}
+        data_yaml = config.get("data", data_yaml)
+        seed = int(config.get("seed", seed))
+        deterministic = bool(config.get("deterministic", False))
+
+    set_seed(seed, deterministic=deterministic)
+
+    data_yaml = _resolve_data_path(data_yaml, config_path)
 
     _init_wandb({"name": "spinexr_prototype", "wandb_project": "spinexr", "wandb_entity": ""})
 
