@@ -38,11 +38,29 @@ from spinexr.constants import (
     RAW_DIR,
     VAL_FRACTION,
 )
-from spinexr.data.splitter import split_studies
+from spinexr.data.splitter import (
+    assert_val_coverage,
+    compute_image_oversample_factors,
+    split_studies,
+)
 
 app = typer.Typer()
 
 SPLITS_DIR = DATA_DIR / "splits"
+
+
+def _iterstrat_available() -> bool:
+    """True if MultilabelStratifiedShuffleSplit is importable.
+
+    Used to record which stratifier ran in `split_info.json` so a future
+    run that fell back to the single-label path is identifiable from the
+    metadata alone.
+    """
+    try:
+        import iterstrat.ml_stratifiers  # noqa: F401
+    except ImportError:
+        return False
+    return True
 
 
 def _dataset_checksum() -> str | None:
@@ -68,6 +86,21 @@ def _to_train_paths(image_ids: list[str]) -> list[str]:
     return [f"interim/images/train/{i}.jpg" for i in image_ids]
 
 
+def _to_train_paths_with_dup(image_ids: list[str], factors: dict[str, int]) -> list[str]:
+    """Expand each path by its oversample factor, preserving order.
+
+    Duplicates are CONSECUTIVE — Ultralytics shuffles each epoch anyway
+    so the ordering is irrelevant, but a deterministic layout is easier
+    to diff between split runs.
+    """
+    out: list[str] = []
+    for img in image_ids:
+        path = f"interim/images/train/{img}.jpg"
+        for _ in range(max(1, factors.get(img, 1))):
+            out.append(path)
+    return out
+
+
 def _to_test_paths(image_ids: list[str]) -> list[str]:
     return [f"interim/images/test/{i}.jpg" for i in image_ids]
 
@@ -90,6 +123,14 @@ def main(
         None, help="Validation fraction (defaults to VAL_FRACTION from constants.py)"
     ),
     seed: int = typer.Option(None, help="Random seed (defaults to RANDOM_SEED from constants.py)"),
+    max_oversample: int = typer.Option(
+        8,
+        help="Max per-image duplication factor for offline class-balanced "
+        "oversampling of train (1 = disable). Affects only train.txt.",
+    ),
+    min_val_instances: int = typer.Option(
+        30, help="Fail if any lesion class has fewer than this many bboxes in val."
+    ),
 ) -> None:
     """Generate `data/splits/{train,val,test}.txt` and `split_info.json`."""
     if val_fraction is None:
@@ -134,8 +175,28 @@ def main(
     test_image_ids = sorted(test_metadata["image_id"].astype(str).tolist())
     test_study_ids = sorted(test_annotations["study_id"].unique().tolist())
 
+    # Hard-fail BEFORE writing any file: a low-coverage val set silently
+    # degrades the per-class watch list during training, which is exactly
+    # the metric we trust most for rare classes (Vertebral collapse,
+    # Foraminal stenosis). Recover by trying a different seed.
+    val_class_counts = assert_val_coverage(
+        train_annotations, val_images, min_per_class=min_val_instances
+    )
+
+    # Offline class-balanced oversampling — only affects train.txt.
+    oversample_factors = compute_image_oversample_factors(
+        train_annotations, train_images, max_dup=max_oversample
+    )
+    train_paths = _to_train_paths_with_dup(train_images, oversample_factors)
+    n_train_lines = len(train_paths)
+    n_train_unique = len(train_images)
+    dup_summary = {
+        f"{k}x": int((pd.Series(list(oversample_factors.values())) == k).sum())
+        for k in sorted(set(oversample_factors.values()))
+    }
+
     SPLITS_DIR.mkdir(parents=True, exist_ok=True)
-    _write_split_txt(SPLITS_DIR / "train.txt", _to_train_paths(train_images))
+    _write_split_txt(SPLITS_DIR / "train.txt", train_paths)
     _write_split_txt(SPLITS_DIR / "val.txt", _to_train_paths(val_images))
     _write_split_txt(SPLITS_DIR / "test.txt", _to_test_paths(test_image_ids))
 
@@ -144,6 +205,15 @@ def main(
         "created_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "seed": seed,
         "val_fraction_within_published_train": val_fraction,
+        "stratification": "multilabel" if _iterstrat_available() else "single_label_max_severity",
+        "max_oversample": max_oversample,
+        "min_val_instances": min_val_instances,
+        "train_oversample_summary": {
+            "n_unique_images": n_train_unique,
+            "n_lines_after_dup": n_train_lines,
+            "factor_histogram": dup_summary,
+        },
+        "val_bboxes_per_class": val_class_counts,
         "n_images": {
             "train": len(train_images),
             "val": len(val_images),
@@ -175,8 +245,9 @@ def main(
 
     typer.echo("\n✓ Splits written to data/splits/:")
     typer.echo(
-        f"  train.txt: {info['n_images']['train']} images "
-        f"({info['n_studies']['train']} studies, ratio={info['ratio']['train']:.4f})"
+        f"  train.txt: {n_train_unique} unique images -> {n_train_lines} lines "
+        f"(oversample factors: {dup_summary}; "
+        f"{info['n_studies']['train']} studies, ratio={info['ratio']['train']:.4f})"
     )
     typer.echo(
         f"  val.txt:   {info['n_images']['val']} images "
@@ -186,6 +257,8 @@ def main(
         f"  test.txt:  {info['n_images']['test']} images "
         f"({info['n_studies']['test']} studies, ratio={info['ratio']['test']:.4f})"
     )
+    typer.echo(f"  stratification: {info['stratification']}")
+    typer.echo(f"  val bboxes per class: {val_class_counts}")
     typer.echo(f"  split_info.json: {SPLITS_DIR / 'split_info.json'}")
 
 
