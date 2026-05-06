@@ -76,8 +76,10 @@ Converts X-rays from the medical DICOM format to standard JPG, applying preproce
 1. **VOI LUT** (Value Of Interest Look-Up Table) — applies windowing chosen by the radiologist. Skipping it makes images too dark or too bright.
 2. **MONOCHROME1 inversion** — some DICOMs encode "black = high value"; invert them to match MONOCHROME2 convention.
 3. **Normalize to uint8 [0, 255]** — DICOM may be 12-bit or 16-bit; JPG needs 8-bit.
-4. **CLAHE** (Contrast Limited Adaptive Histogram Equalization) — boosts local contrast so small lesions become visible without saturating bright regions.
-5. **Aspect-preserving resize** to `target_size` (letterbox).
+4. **Aspect-preserving resize** to `target_size`.
+5. **CLAHE** (Contrast Limited Adaptive Histogram Equalization) — boosts local contrast so small lesions become visible without saturating bright regions.
+
+**Why resize BEFORE CLAHE (changed):** earlier versions ran CLAHE on the native ~2500 px DICOM and resized afterwards. With an 8×8 tile grid that gave ~310 px tiles; downsampling 2.5× then smeared the per-tile histogram boundaries and over-amplified fine noise that masquerades as osteophyte edges. Resizing first keeps tiles at ~128 px on the 1024 px working image — the regime CLAHE was designed for. Switching the order requires re-running `make convert`.
 
 ### Robust normalization note (percentile clip)
 
@@ -87,7 +89,7 @@ Converts X-rays from the medical DICOM format to standard JPG, applying preproce
 - Percentile clipping avoids this collapse while adding about 10 ms per file; 10,466 files / 8 workers is about 13 seconds total, which is negligible.
 - This is standard in medical imaging; downside is near zero.
 - The "10-20% improvement" estimate in the review doc is a hypothesis, not a measurement. It should be verified via the P0 #3 visual QA. The fix still holds even if the real gain is only 5%.
-- Caveat to check in CLAHE QA: surgical implant metal pixels can land in the top 1% and be clipped to `pmax`, making implants appear uniformly white. This is consistent with how CLAHE treats implants, but should be validated visually.
+- **Clip range widened from `[1, 99]` to `[0.5, 99.5]` (changed):** the older `[1, 99]` band systematically clipped the bright pixels of high-density surgical implants (one of the 7 lesion classes) into a single 8-bit value, which collapsed the class signal at preprocessing time. `[0.5, 99.5]` keeps implant detail while still rejecting single-pixel cosmic-ray / dead-pixel outliers. Re-run `make convert` to materialise the new range.
 
 ### Why save original dimensions to metadata?
 
@@ -281,7 +283,7 @@ Output: (terminal report only, exit code 0/1)
 | 5 | Each label line has exactly 5 values | Error |
 | 6 | `0 ≤ class_id < 7` | Error |
 | 7 | Coordinates ∈ [0, 1] | Error |
-| 8 | No degenerate bboxes (`w, h > 1e-6`) | Warning (YOLO may NaN) |
+| 8 | No degenerate bboxes (`w, h > 1e-6`) | **Error** (ultralytics turns these into NaN box loss, which silently destabilises the run) |
 
 ### Sample output
 

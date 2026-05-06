@@ -9,8 +9,13 @@ to lock down for medical-imaging datasets, so we test it directly.
 import json
 
 import pandas as pd
+import pytest
 
-from spinexr.data.splitter import split_studies
+from spinexr.data.splitter import (
+    assert_val_coverage,
+    compute_image_oversample_factors,
+    split_studies,
+)
 from spinexr.data.validate import check_no_leakage
 
 
@@ -139,3 +144,189 @@ class TestNoLeakage:
             studies={"train": ["S1"], "val": ["S1", "S2"], "test": []},
         )
         assert check_no_leakage(splits_dir) is False
+
+
+def _imbalanced_annotations() -> pd.DataFrame:
+    """Build an annotation set with deliberate 8x class-count imbalance.
+
+    Class A: 8 studies x 1 bbox = 8 bboxes.
+    Class B: 1 study  x 1 bbox = 1 bbox.
+    The oversample helper should boost the rare-class image's factor
+    above the head class.
+    """
+    rows: list[dict] = []
+    for s in range(8):
+        rows.append(
+            {
+                "image_id": f"img_a_{s}",
+                "study_id": f"SA{s}",
+                "lesion_type": "Osteophytes",
+                "xmin": 0,
+                "ymin": 0,
+                "xmax": 10,
+                "ymax": 10,
+            }
+        )
+    rows.append(
+        {
+            "image_id": "img_b_0",
+            "study_id": "SB0",
+            "lesion_type": "Vertebral collapse",
+            "xmin": 0,
+            "ymin": 0,
+            "xmax": 10,
+            "ymax": 10,
+        }
+    )
+    return pd.DataFrame(rows)
+
+
+class TestComputeImageOversampleFactors:
+    def test_rare_class_image_dup_higher_than_head_class(self):
+        anno = _imbalanced_annotations()
+        train_ids = anno["image_id"].tolist()
+
+        factors = compute_image_oversample_factors(anno, train_ids, max_dup=8)
+
+        head_dup = factors["img_a_0"]
+        rare_dup = factors["img_b_0"]
+        assert rare_dup > head_dup, (
+            f"Rare-class image should be duplicated more than head-class image: "
+            f"rare={rare_dup}, head={head_dup}"
+        )
+        assert head_dup == 1, "Head class image should not be duplicated"
+
+    def test_max_dup_caps_factor(self):
+        anno = _imbalanced_annotations()
+        train_ids = anno["image_id"].tolist()
+
+        factors = compute_image_oversample_factors(anno, train_ids, max_dup=2)
+        assert max(factors.values()) <= 2
+
+    def test_max_dup_one_disables_oversampling(self):
+        anno = _imbalanced_annotations()
+        train_ids = anno["image_id"].tolist()
+
+        factors = compute_image_oversample_factors(anno, train_ids, max_dup=1)
+        assert all(f == 1 for f in factors.values())
+
+    def test_no_finding_image_gets_factor_one(self):
+        anno = pd.concat(
+            [
+                _imbalanced_annotations(),
+                pd.DataFrame(
+                    [
+                        {
+                            "image_id": "img_normal",
+                            "study_id": "SN0",
+                            "lesion_type": "No finding",
+                            "xmin": None,
+                            "ymin": None,
+                            "xmax": None,
+                            "ymax": None,
+                        }
+                    ]
+                ),
+            ],
+            ignore_index=True,
+        )
+        train_ids = anno["image_id"].tolist()
+
+        factors = compute_image_oversample_factors(anno, train_ids, max_dup=8)
+        assert factors["img_normal"] == 1
+
+
+class TestAssertValCoverage:
+    def test_passes_when_every_class_above_threshold(self):
+        # Build a val set where every class has at least 2 bboxes.
+        from spinexr.constants import LESION_CLASSES
+
+        rows = []
+        for cls in LESION_CLASSES:
+            for i in range(3):
+                rows.append(
+                    {
+                        "image_id": f"v_{cls}_{i}",
+                        "study_id": f"S_{cls}_{i}",
+                        "lesion_type": cls,
+                        "xmin": 0,
+                        "ymin": 0,
+                        "xmax": 10,
+                        "ymax": 10,
+                    }
+                )
+        anno = pd.DataFrame(rows)
+        val_ids = anno["image_id"].tolist()
+
+        counts = assert_val_coverage(anno, val_ids, min_per_class=2)
+        assert all(n >= 2 for n in counts.values())
+
+    def test_raises_when_a_class_is_missing(self):
+        from spinexr.constants import LESION_CLASSES
+
+        # Only one class present in val; the rest are at zero.
+        first_cls = next(iter(LESION_CLASSES))
+        anno = pd.DataFrame(
+            [
+                {
+                    "image_id": "v0",
+                    "study_id": "S0",
+                    "lesion_type": first_cls,
+                    "xmin": 0,
+                    "ymin": 0,
+                    "xmax": 10,
+                    "ymax": 10,
+                }
+            ]
+        )
+        with pytest.raises(ValueError, match="Val coverage too low"):
+            assert_val_coverage(anno, ["v0"], min_per_class=1)
+
+
+class TestMultilabelStratification:
+    """The new multilabel splitter should keep co-occurring rare classes in val.
+
+    Setup: 24 studies, half carry only Osteophytes (head), half carry both
+    Osteophytes AND Vertebral collapse (rare co-occurrence). A single-label
+    stratifier on max-severity would label every co-occurring study as
+    'Vertebral collapse', whereas multilabel sees both axes. Either way
+    the co-occurring studies must split with the same val_fraction so the
+    rare class shows up in val.
+    """
+
+    def _co_occurring_annotations(self) -> pd.DataFrame:
+        rows = []
+        for s in range(12):
+            rows.append(
+                {
+                    "image_id": f"head_{s}",
+                    "study_id": f"H{s:02d}",
+                    "lesion_type": "Osteophytes",
+                    "xmin": 0,
+                    "ymin": 0,
+                    "xmax": 10,
+                    "ymax": 10,
+                }
+            )
+        for s in range(12):
+            for cls in ("Osteophytes", "Vertebral collapse"):
+                rows.append(
+                    {
+                        "image_id": f"co_{s}_{cls[:3]}",
+                        "study_id": f"C{s:02d}",
+                        "lesion_type": cls,
+                        "xmin": 0,
+                        "ymin": 0,
+                        "xmax": 10,
+                        "ymax": 10,
+                    }
+                )
+        return pd.DataFrame(rows)
+
+    def test_rare_class_present_in_val(self):
+        anno = self._co_occurring_annotations()
+        split = split_studies(anno, val_fraction=0.25, seed=42)
+
+        val_set = set(split["val_images"])
+        val_classes = set(anno.loc[anno["image_id"].isin(val_set), "lesion_type"].unique())
+        assert "Vertebral collapse" in val_classes

@@ -13,7 +13,7 @@ scripts/train.py          ← CLI entry point (typer)
             ├── _make_metrics_log_callback()  ← write JSONL metrics each epoch
             ├── _make_last_pt_callback()      ← upload last.pt as W&B artifact
             ├── train_model()                 ← full training from config YAML
-            └── train_prototype()             ← quick YOLOv8n run (50 epochs)
+            └── train_prototype()             ← quick YOLO11s run (50 epochs)
                     └── ultralytics YOLO.train()
 ```
 
@@ -45,26 +45,31 @@ wandb login
 
 | Field | Description | Default |
 |---|---|---|
-| `model` | Starting weights (yolov8n/s/m/l.pt) | `yolov8m.pt` |
+| `model` | Starting weights (yolo11n/s/m/l.pt) | `yolo11s.pt` |
 | `data` | Path to the dataset YAML | `configs/data.yaml` |
 | `epochs` | Maximum number of epochs | `150` |
-| `patience` | Early-stopping patience (epochs) | `30` |
-| `batch` | Batch size | `16` |
+| `patience` | Early-stopping patience (epochs) | `35` |
+| `batch` | Batch size | `8` |
 | `imgsz` | Input image size (px) | `1024` |
-| `lr0` | Initial learning rate | `0.001` |
+| `lr0` | Initial learning rate (AdamW) | `0.0008` |
 | `seed` | Random seed for reproducibility | `42` |
+| `freeze` | Number of backbone layers frozen at COCO weights | `10` |
 | `amp` | Mixed-precision training (required on Modal GPU) | `true` |
 | `project` | Local directory for run outputs | `runs` |
 | `name` | Run name (subdirectory inside `project`) | `spinexr_yolo11s` |
 | `wandb_project` | W&B project name | `spinexr` |
 | `wandb_entity` | W&B team slug (empty = personal account) | `""` |
 
+**Why `freeze: 10`:** with `batch=8` and 7 lesion classes, many batches contain zero positives for rare classes (Vertebral collapse, Foraminal stenosis). BatchNorm running stats updated by such batches drift away from the COCO-pretrained values that already encode useful low-level edge filters. Freezing the first 10 layers (backbone + early neck) keeps those BN stats fixed; the detection head still trains on our data.
+
+**Why `patience: 35`:** kept strictly greater than `close_mosaic: 30` so the no-improvement window crossing the mosaic-off boundary always sees at least 5 clean-distribution epochs. The previous `patience: 25` could fire entirely inside the mosaic phase.
+
 **Augmentation tuned for spinal X-rays:**
 
 - `hsv_h: 0.0`, `hsv_s: 0.0` — no colour jitter (grayscale images)
 - `flipud: 0.0` — no vertical flip (spine has anatomical orientation)
 - `fliplr: 0.5` — horizontal flip is safe
-- `mosaic: 0.3`, `mixup: 0.1` — light augmentation; `close_mosaic: 30` disables mosaic in the last 30 epochs so early-stopping (`patience: 25`) can only trigger inside the clean-distribution phase
+- `mosaic: 0.0`, `mixup: 0.1` — mosaic OFF: spine X-rays have a strong vertical anatomical axis (sacrum at bottom, cervical at top), so cutting and re-tiling 4 images destroys the global context that helps localise level-specific lesions like foraminal stenosis at L4-L5 vs L5-S1. `close_mosaic: 30` is kept harmless when mosaic is 0; re-enable mosaic only if a controlled ablation shows it helps rare classes.
 - `erasing: 0.0` — random erasing OFF (could wipe the lesion itself on rare-class samples)
 - `copy_paste`, `dropout` — removed: both are no-ops on detection labels in ultralytics ≥ 8.4 (copy_paste needs polygon masks; dropout only attaches to the classification head)
 - `cls: 1.5` — 3× default; biases optimisation toward classification, but does NOT directly rebalance the 46× class imbalance (cls is a global multiplier, not a per-class weight). Real rare-class rescue still requires dataloader-level oversampling.
@@ -81,13 +86,13 @@ python scripts/train.py
 make train
 ```
 
-### Quick prototype (YOLOv8n, 50 epochs, batch=8)
+### Quick prototype (YOLO11s, 50 epochs, batch=8)
 
 ```bash
 python scripts/train.py --prototype
 ```
 
-Use this to validate the end-to-end pipeline before launching a full run.
+Same model family as production (YOLO11s), so prototype findings transfer to the full run. A nano variant (v8n / 11n) finishes faster but underfits the rare classes, which makes its results misleading as a signal for the full run.
 
 ### Custom config
 
@@ -168,11 +173,60 @@ metrics = [
 
 ---
 
+## Sanity check before every long run (`make sanity`)
+
+```bash
+make sanity
+# or
+python scripts/sanity_overfit.py --n-images 16 --epochs 30
+```
+
+`scripts/sanity_overfit.py` builds a 16-image mini-batch from `data/splits/train.txt` (only images with at least one bbox), turns OFF every augmentation, and trains YOLO11s on it for 30 epochs at a higher LR. The success criterion is that **box / cls / dfl loss each drop by more than 70 %** between epoch 1 and epoch 30. If they don't, something upstream of training is broken — most often:
+
+- Labels misaligned with images (x/y swap, wrong image dims).
+- Class IDs out of range or off-by-one.
+- Image preprocessing destroying the signal (e.g. percentile clip wiping a class).
+- `data.yaml` pointing at the wrong split.
+
+The script exits with code `2` on failure, so it is safe to chain in front of a long run: `make sanity && make train`. Five minutes here saves a wasted overnight run — this was the failure mode of the prior YOLO11x experiment.
+
+---
+
+## Evaluation (`make eval`)
+
+```bash
+make eval                 # val split (default)
+make eval SPLIT=test      # official VinDr-SpineXR test set (2,077 images)
+
+# or the equivalent CLI
+python scripts/evaluate.py --split val
+python scripts/evaluate.py --split test --weights runs/spinexr_yolo11s/weights/best.pt
+```
+
+`scripts/evaluate.py` writes `eval_<split>.json` next to the weights with:
+
+- `map50`, `map` (mAP@0.5 and mAP@0.5:0.95)
+- `per_class_ap50` for all 7 lesion classes
+
+**Default thresholds** (set in `src/spinexr/training/evaluate.py`):
+
+| Param | Value | Why |
+|---|---|---|
+| `conf` | `0.001` | Matches the Ultralytics `model.val()` default and the protocol used by the VinDr-SpineXR MICCAI 2021 baseline (33.15 % mAP@0.5). A higher `conf` (e.g. 0.25) under-counts recall and silently makes our model look worse than it is. |
+| `iou` | `0.6` | NMS IoU; same protocol as above. |
+| `augment` | `True` | Test-time augmentation. Typically +1-3 mAP for medical detection at the cost of ~3-4× val time. Pass `--no-augment` for fast smoke tests. |
+
+Pair every reported number with the `(split, conf, iou, augment)` tuple printed in the script header — comparing mAPs computed under different protocols is meaningless.
+
+---
+
 ## Makefile targets
 
 ```bash
-make train    # python scripts/train.py
-make split    # generate train/val/test splits before training
+make split     # generate train/val/test splits before training
+make sanity    # overfit-1-batch sanity test (run BEFORE every multi-hour training)
+make train     # python scripts/train.py
+make eval      # evaluate best.pt on val (override SPLIT=test for the official test set)
 ```
 
 ---
@@ -183,3 +237,4 @@ make split    # generate train/val/test splits before training
 - [ ] `configs/data.yaml` points to the correct `path` for your data directory
 - [ ] `wandb login` completed (or `WANDB_API_KEY` set in environment)
 - [ ] GPU available: `device: 0` in `train.yaml`, or change to `device: cpu` for local testing
+- [ ] `make sanity` passes (loss collapses on a 16-image mini-batch)
