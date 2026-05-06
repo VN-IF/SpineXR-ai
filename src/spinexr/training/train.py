@@ -91,11 +91,59 @@ def _make_last_pt_callback():
     return _on_fit_epoch_end
 
 
+def _per_class_metrics(trainer) -> dict[str, float]:
+    """Best-effort extraction of per-class AP50 / AP50-95 from validator.
+
+    Per-class metrics are CRITICAL on a 46×-imbalanced dataset: global mAP
+    is dominated by the head class (Osteophytes) and can hide rare-class
+    collapse — the exact failure mode of the prior YOLO11x run, where global
+    mAP looked OK while 71-93% of rare lesions were classified as background.
+
+    Falls back to {} silently if ultralytics changes its validator schema.
+    """
+    out: dict[str, float] = {}
+    try:
+        v = getattr(trainer, "validator", None)
+        box = getattr(getattr(v, "metrics", None), "box", None)
+        if box is None:
+            return out
+        ap50_arr = getattr(box, "ap50", None)
+        ap_arr = getattr(box, "ap", None)
+        ap_class_index = getattr(box, "ap_class_index", None)
+        if ap50_arr is None or ap_arr is None or ap_class_index is None:
+            return out
+
+        names = trainer.data.get("names", {}) if hasattr(trainer, "data") else {}
+        for arr_idx, cls_idx in enumerate(ap_class_index):
+            cls_idx = int(cls_idx)
+            cls_name = (
+                names[cls_idx] if isinstance(names, dict) and cls_idx in names
+                else (names[cls_idx] if isinstance(names, list) and cls_idx < len(names)
+                      else f"cls{cls_idx}")
+            )
+            # ap_arr is per-class mean over IoU thresholds (mAP50-95).
+            ap50 = float(ap50_arr[arr_idx])
+            ap5095 = (
+                float(ap_arr[arr_idx].mean()) if hasattr(ap_arr[arr_idx], "mean")
+                else float(ap_arr[arr_idx])
+            )
+            safe = str(cls_name).replace(" ", "_")
+            out[f"AP50_{safe}"] = round(ap50, 6)
+            out[f"AP5095_{safe}"] = round(ap5095, 6)
+    except Exception:
+        logging.warning("Per-class metric extraction failed", exc_info=True)
+    return out
+
+
 def _make_metrics_log_callback(log_path: Path):
     """Return an on_fit_epoch_end callback that appends one JSON line per epoch.
 
-    Format: {"epoch": N, "box_loss": X, "cls_loss": X, "dfl_loss": X,
-             "mAP50": X, "mAP50_95": X}
+    Schema per line:
+        {"epoch": N,
+         "box_loss": X, "cls_loss": X, "dfl_loss": X,
+         "mAP50": X, "mAP50_95": X,
+         "AP50_Osteophytes": X, "AP5095_Osteophytes": X, ...   (per class)
+        }
 
     Written to log_path (JSONL) so downstream tools can parse without CSV.
     Never raises — training must never die because of a log write.
@@ -119,6 +167,7 @@ def _make_metrics_log_callback(log_path: Path):
                 **losses,
                 "mAP50": round(float(m.get("metrics/mAP50(B)", 0.0)), 6),
                 "mAP50_95": round(float(m.get("metrics/mAP50-95(B)", 0.0)), 6),
+                **_per_class_metrics(trainer),
             }
 
             log_path.parent.mkdir(parents=True, exist_ok=True)
