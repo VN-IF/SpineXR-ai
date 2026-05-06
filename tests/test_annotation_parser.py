@@ -83,7 +83,8 @@ class TestVindrToYolo:
         assert error is not None and "unknown" in error.lower()
 
     def test_subpixel_filter_drops_box_below_threshold(self):
-        # 5 px shorter side, scale 0.5 -> 2.5 px after resize, below default 4 px floor.
+        # 5 px shorter side, scale 0.5 -> 2.5 px after resize, below 4 px floor.
+        # Filter is opt-in (default 0); pass min_resized_px=4 explicitly.
         row = pd.Series(
             {
                 "lesion_type": "Osteophytes",
@@ -93,7 +94,7 @@ class TestVindrToYolo:
                 "ymax": 200.0,
             }
         )
-        line, error = vindr_to_yolo(row, 1000, 1000, resize_scale=0.5)
+        line, error = vindr_to_yolo(row, 1000, 1000, resize_scale=0.5, min_resized_px=4.0)
         assert line is None
         assert error is not None and error.startswith("filter:")
 
@@ -123,7 +124,7 @@ class TestVindrToYolo:
                 "ymax": 120.0,
             }
         )
-        line, error = vindr_to_yolo(row, 1000, 1000, resize_scale=0.5)
+        line, error = vindr_to_yolo(row, 1000, 1000, resize_scale=0.5, min_resized_px=4.0)
         assert line is not None
         assert error is None
 
@@ -286,7 +287,11 @@ class TestErrorLog:
         )
         errors_path = tmp_dir / "labels_errors.csv"
         stats = generate_yolo_labels(
-            annotations, metadata, tmp_dir / "labels", errors_path=errors_path
+            annotations,
+            metadata,
+            tmp_dir / "labels",
+            errors_path=errors_path,
+            min_resized_px=4.0,
         )
 
         assert stats["errors"] == 0

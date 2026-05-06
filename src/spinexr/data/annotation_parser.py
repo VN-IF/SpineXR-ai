@@ -27,14 +27,19 @@ def vindr_to_yolo(
     img_width: int,
     img_height: int,
     resize_scale: float = 1.0,
-    min_resized_px: float = 4.0,
+    min_resized_px: float = 0.0,
 ) -> tuple[str | None, str | None]:
     """Convert a single VinDr annotation row to a YOLO label line.
 
-    `resize_scale` and `min_resized_px` together gate the sub-pixel filter
-    (EDA §4.1 / §4.2): a bbox whose shorter side is below `min_resized_px`
-    after the same resize used in `make convert` cannot bind to YOLOv8's
-    stride-8 anchors, so we drop it. Pass `min_resized_px=0` to disable.
+    `resize_scale` and `min_resized_px` together gate an OPTIONAL sub-pixel
+    filter (EDA §5.1 / §5.2): a bbox whose shorter side is below
+    `min_resized_px` after the same resize used in `make convert` would
+    not bind to YOLOv8's stride-8 anchors. Default is 0 (filter disabled)
+    because (a) the filter is applied uniformly to train AND val labels,
+    which would inflate val mAP by hiding hard cases; (b) `multi_scale=true`
+    in training already varies image scale 0.5-1.5×, so a static threshold
+    cannot meaningfully gate sub-pixel behaviour. Pass min_resized_px > 0
+    to enable for offline experiments only.
 
     Returns:
         (line, error). Exactly one of three shapes:
@@ -89,6 +94,7 @@ def generate_yolo_labels(
     metadata: pd.DataFrame,
     output_dir: Path,
     errors_path: Path | None = None,
+    min_resized_px: float = 0.0,
 ) -> dict[str, int]:
     """Generate YOLO .txt label files from normalized annotations.
 
@@ -142,7 +148,9 @@ def generate_yolo_labels(
             group = grouped.get_group(image_id)
             lines = []
             for _, row in group.iterrows():
-                line, error = vindr_to_yolo(row, img_w, img_h, resize_scale=scale)
+                line, error = vindr_to_yolo(
+                    row, img_w, img_h, resize_scale=scale, min_resized_px=min_resized_px
+                )
                 if error is not None:
                     if error.startswith("filter:"):
                         stats["filtered_subpixel"] += 1
