@@ -58,7 +58,9 @@ def create_app(
         try:
             detections = _predictor.predict_bytes(content, is_dicom=False)
         except Exception as e:
-            raise HTTPException(status_code=422, detail=f"Failed to process image: {e}")
+            # `from e` preserves the original traceback for production debugging;
+            # without it the 422 hides whatever the predictor actually raised.
+            raise HTTPException(status_code=422, detail=f"Failed to process image: {e}") from e
 
         elapsed_ms = (time.perf_counter() - start) * 1000
 
@@ -81,7 +83,7 @@ def create_app(
         try:
             detections = _predictor.predict_bytes(content, is_dicom=True)
         except Exception as e:
-            raise HTTPException(status_code=422, detail=f"Failed to process DICOM: {e}")
+            raise HTTPException(status_code=422, detail=f"Failed to process DICOM: {e}") from e
 
         elapsed_ms = (time.perf_counter() - start) * 1000
 

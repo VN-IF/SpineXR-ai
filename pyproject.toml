@@ -61,8 +61,18 @@ select = ["E", "F", "I", "N", "UP", "B", "A", "SIM"]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-# typer requires typer.Option() as default argument — B008 is unavoidable here
+# typer requires typer.Option() as default argument — B008 is unavoidable here.
 "scripts/*.py" = ["B008"]
+# FastAPI requires File(...) as the parameter default — same B008 idiom.
+"src/spinexr/inference/*.py" = ["B008"]
+# Modal app config block reads env vars into UPPERCASE module-style constants
+# inside @app.function — moving them to module scope breaks Modal's container
+# context, so N806 is the wrong call here.
+"src/spinexr/deploy/modal_app.py" = ["N806"]
+# Pytest convention is `assert actual == expected`; ruff flags the actual
+# variable being on the LHS as a "yoda" condition, but the test message and
+# pytest's assertion rewriting both rely on this order.
+"tests/*.py" = ["SIM300"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["spinexr"]

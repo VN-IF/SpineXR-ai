@@ -29,20 +29,17 @@ import modal
 # ---------------------------------------------------------------------------
 app = modal.App("spinexr")
 
-image = (
-    modal.Image.debian_slim(python_version="3.11")
-    .pip_install(
-        "ultralytics>=8.1.0",
-        "fastapi>=0.104.0",
-        "pydantic>=2.0.0",
-        "pydicom>=2.4.0",
-        "opencv-python-headless>=4.8.0",
-        "numpy>=1.24.0,<2.0",
-        "Pillow>=10.0.0",
-        "boto3>=1.34.0",
-        "pinecone-client>=3.0.0",
-        "httpx>=0.26.0",
-    )
+image = modal.Image.debian_slim(python_version="3.11").pip_install(
+    "ultralytics>=8.1.0",
+    "fastapi>=0.104.0",
+    "pydantic>=2.0.0",
+    "pydicom>=2.4.0",
+    "opencv-python-headless>=4.8.0",
+    "numpy>=1.24.0,<2.0",
+    "Pillow>=10.0.0",
+    "boto3>=1.34.0",
+    "pinecone-client>=3.0.0",
+    "httpx>=0.26.0",
 )
 
 # Persistent volume for model weights (avoids re-uploading every deploy)
@@ -159,11 +156,13 @@ def web_app():
                     cls_id = int(box.cls[0])
                     conf = float(box.conf[0])
                     x1, y1, x2, y2 = box.xyxy[0].tolist()
-                    detections.append({
-                        "label": model.names[cls_id],
-                        "confidence": conf,
-                        "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
-                    })
+                    detections.append(
+                        {
+                            "label": model.names[cls_id],
+                            "confidence": conf,
+                            "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
+                        }
+                    )
                     class_hist[cls_id] += 1
                     conf_hist[cls_id] = max(conf_hist[cls_id], conf)
 
@@ -181,14 +180,18 @@ def web_app():
             if pinecone_index is not None:
                 try:
                     embedding = np.concatenate([class_hist, conf_hist]).tolist()
-                    pinecone_index.upsert(vectors=[{
-                        "id": req.run_id,
-                        "values": embedding,
-                        "metadata": {
-                            "s3_key": req.s3_key,
-                            "num_detections": len(detections),
-                        },
-                    }])
+                    pinecone_index.upsert(
+                        vectors=[
+                            {
+                                "id": req.run_id,
+                                "values": embedding,
+                                "metadata": {
+                                    "s3_key": req.s3_key,
+                                    "num_detections": len(detections),
+                                },
+                            }
+                        ]
+                    )
                 except Exception as e:
                     print(f"[pinecone] upsert failed: {e}")
 
@@ -227,7 +230,6 @@ def upload_weights(local_path: str = "runs/spinexr/weights/best.pt"):
         print(f"File not found: {local_path}")
         return
 
-    with modal.Volume.from_name("spinexr-weights") as vol:
-        with open(local_path, "rb") as f:
-            vol.write("best.pt", f.read())
+    with modal.Volume.from_name("spinexr-weights") as vol, open(local_path, "rb") as f:
+        vol.write("best.pt", f.read())
     print(f"Uploaded {local_path} to Modal volume 'spinexr-weights'")

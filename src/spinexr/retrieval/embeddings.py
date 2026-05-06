@@ -7,7 +7,6 @@ from the penultimate layer before the detection head.
 from pathlib import Path
 
 import numpy as np
-import torch
 from tqdm import tqdm
 from ultralytics import YOLO
 
@@ -44,7 +43,10 @@ def extract_embedding(model: YOLO, image_path: Path) -> np.ndarray:
 
         class_histogram = np.zeros(NUM_CLASSES)
         conf_histogram = np.zeros(NUM_CLASSES)
-        for c, conf in zip(cls_ids, confs):
+        # strict=True: cls_ids and confs come from the same boxes object,
+        # so any length mismatch is an Ultralytics bug worth surfacing loudly
+        # rather than silently truncating one of the histograms.
+        for c, conf in zip(cls_ids, confs, strict=True):
             class_histogram[int(c)] += 1
             conf_histogram[int(c)] = max(conf_histogram[int(c)], conf)
 

@@ -8,8 +8,6 @@ Usage:
 """
 
 import subprocess
-import sys
-from pathlib import Path
 
 import typer
 
@@ -28,7 +26,7 @@ def main(
     """Deploy SpineXR to Modal.com serverless GPU."""
     if upload_weights:
         typer.echo(f"Uploading weights from {weights_path} ...")
-        result = subprocess.run(
+        subprocess.run(
             ["modal", "run", MODAL_APP_PATH, "--local-path", weights_path],
             check=True,
         )
@@ -36,7 +34,7 @@ def main(
 
     if deploy:
         typer.echo("Deploying to Modal.com ...")
-        result = subprocess.run(["modal", "deploy", MODAL_APP_PATH], check=True)
+        subprocess.run(["modal", "deploy", MODAL_APP_PATH], check=True)
         typer.echo("Deployed!")
 
     if serve:
