@@ -1,4 +1,4 @@
-.PHONY: setup venv lint test data train deploy clean clean-venv reset help \
+.PHONY: setup venv lint test data train sanity eval deploy clean clean-venv reset help \
        docker-build docker-train docker-api docker-test
 
 VENV_DIR = .venv
@@ -70,6 +70,12 @@ data: organize convert labels split validate ## Run full data pipeline
 
 train: ## Train YOLOv8 model
 	$(PYTHON) scripts/train.py
+
+sanity: ## Overfit-1-batch sanity test (run BEFORE every multi-hour training)
+	$(PYTHON) scripts/sanity_overfit.py
+
+eval: ## Evaluate trained model on val (override SPLIT=test for the official test set)
+	$(PYTHON) scripts/evaluate.py --split $(or $(SPLIT),val)
 
 deploy: ## Deploy to Modal.com
 	$(PYTHON) scripts/deploy.py

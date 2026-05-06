@@ -8,13 +8,22 @@
 model: yolo11s.pt          # 9.4M params, fits batch=8 @ imgsz=1024 with AMP
 data: configs/data.yaml
 epochs: 150
-patience: 25               # < (epochs - close_mosaic) so early stop only fires
-                           # AFTER mosaic-off phase, never during it.
+patience: 35               # > close_mosaic (30): guarantees that the no-improvement
+                           # window crossing the mosaic-off boundary always sees at
+                           # least 5 clean-distribution epochs before early stop fires.
+                           # patience=25 (< close_mosaic) could fire entirely inside
+                           # the mosaic phase if a peak happened early.
 batch: 8
 imgsz: 1024
 device: 0
 seed: 42
 deterministic: false       # set true for byte-identical reproducibility (slower)
+freeze: 10                 # freeze first 10 layers (backbone + early neck) so their
+                           # COCO BatchNorm stats are NOT updated by our batch=8
+                           # training. Critical when (a) batch is too small for stable
+                           # BN running stats and (b) many batches contain zero
+                           # positives for rare lesion classes (Vertebral collapse,
+                           # Foraminal stenosis). Backbone is frozen — head still trains.
 
 # ============================================================
 # Optimizer
@@ -61,12 +70,14 @@ fliplr: 0.5
 erasing: 0.0               # OFF — random erasing can wipe the lesion itself
                            # on rare-class samples (one lesion / image is common).
 
-# Mosaic only — copy_paste needs polygon masks (we have detection only,
-# so it would be a silent no-op in ultralytics 8.4+).
-mosaic: 0.3                # light; preserves enough anatomy in most tiles
-close_mosaic: 30           # disable mosaic in last 30 epochs.
-                           # Combined with patience: 25 above, early stop
-                           # can only trigger inside the clean-distribution phase.
+# Mosaic OFF — spine X-rays have a strong vertical anatomical axis (sacrum
+# at bottom, cervical at top). Mosaic cuts and re-tiles 4 images, destroying
+# the global anatomical context that helps localise level-specific lesions
+# (e.g. foraminal stenosis at L4-L5 vs L5-S1). Re-enable only if a
+# controlled ablation shows it helps rare classes.
+# copy_paste needs polygon masks (we have detection only, no-op in 8.4+).
+mosaic: 0.0
+close_mosaic: 30           # kept > 0 in case mosaic is re-enabled; harmless when 0.
 mixup: 0.1                 # very light; regularisation only
 
 # Multi-scale training — improves generalisation across lesion sizes

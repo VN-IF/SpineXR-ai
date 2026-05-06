@@ -117,14 +117,19 @@ def _per_class_metrics(trainer) -> dict[str, float]:
         for arr_idx, cls_idx in enumerate(ap_class_index):
             cls_idx = int(cls_idx)
             cls_name = (
-                names[cls_idx] if isinstance(names, dict) and cls_idx in names
-                else (names[cls_idx] if isinstance(names, list) and cls_idx < len(names)
-                      else f"cls{cls_idx}")
+                names[cls_idx]
+                if isinstance(names, dict) and cls_idx in names
+                else (
+                    names[cls_idx]
+                    if isinstance(names, list) and cls_idx < len(names)
+                    else f"cls{cls_idx}"
+                )
             )
             # ap_arr is per-class mean over IoU thresholds (mAP50-95).
             ap50 = float(ap50_arr[arr_idx])
             ap5095 = (
-                float(ap_arr[arr_idx].mean()) if hasattr(ap_arr[arr_idx], "mean")
+                float(ap_arr[arr_idx].mean())
+                if hasattr(ap_arr[arr_idx], "mean")
                 else float(ap_arr[arr_idx])
             )
             safe = str(cls_name).replace(" ", "_")
@@ -268,7 +273,11 @@ def train_prototype(
 ) -> None:
     """Quick training run on prototype subset (Week 1).
 
-    Uses YOLOv8n (nano) for fast iteration.
+    Uses YOLO11s — the SAME model as production train.yaml. Prior version
+    used a different backbone (v8n / 11n) for "speed", but smaller
+    backbones underfit the rare classes and gave prototype findings that
+    did not transfer to the production run. With cache=ram + AMP, YOLO11s
+    on a 500-image prototype subset still completes in well under an hour.
     """
     deterministic = False
     if config_path is not None:
@@ -284,7 +293,7 @@ def train_prototype(
 
     _init_wandb({"name": "spinexr_prototype", "wandb_project": "spinexr", "wandb_entity": ""})
 
-    model = YOLO("yolov8n.pt")
+    model = YOLO("yolo11s.pt")
     model.add_callback(
         "on_fit_epoch_end",
         _make_metrics_log_callback(Path("runs") / "spinexr_prototype" / "train_metrics.jsonl"),
