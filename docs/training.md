@@ -55,7 +55,7 @@ wandb login
 | `seed` | Random seed for reproducibility | `42` |
 | `amp` | Mixed-precision training (required on Modal GPU) | `true` |
 | `project` | Local directory for run outputs | `runs` |
-| `name` | Run name (subdirectory inside `project`) | `spinexr` |
+| `name` | Run name (subdirectory inside `project`) | `spinexr_yolo11s` |
 | `wandb_project` | W&B project name | `spinexr` |
 | `wandb_entity` | W&B team slug (empty = personal account) | `""` |
 
@@ -64,8 +64,10 @@ wandb login
 - `hsv_h: 0.0`, `hsv_s: 0.0` — no colour jitter (grayscale images)
 - `flipud: 0.0` — no vertical flip (spine has anatomical orientation)
 - `fliplr: 0.5` — horizontal flip is safe
-- `mosaic: 0.0`, `mixup: 0.0` — disabled (destroys anatomical context)
-- `fl_gamma: 1.5` — focal loss to handle class imbalance (Osteophytes dominant)
+- `mosaic: 0.3`, `mixup: 0.1` — light augmentation; `close_mosaic: 30` disables mosaic in the last 30 epochs so early-stopping (`patience: 25`) can only trigger inside the clean-distribution phase
+- `erasing: 0.0` — random erasing OFF (could wipe the lesion itself on rare-class samples)
+- `copy_paste`, `dropout` — removed: both are no-ops on detection labels in ultralytics ≥ 8.4 (copy_paste needs polygon masks; dropout only attaches to the classification head)
+- `cls: 1.5` — 3× default; biases optimisation toward classification, but does NOT directly rebalance the 46× class imbalance (cls is a global multiplier, not a per-class weight). Real rare-class rescue still requires dataloader-level oversampling.
 
 ---
 
@@ -106,7 +108,7 @@ python scripts/train.py --resume
 ### Explicit checkpoint path
 
 ```bash
-python scripts/train.py --resume --weights runs/spinexr/weights/last.pt
+python scripts/train.py --resume --weights runs/spinexr_yolo11s/weights/last.pt
 ```
 
 > **Technical note:** ultralytics requires the checkpoint to be loaded directly as the model (`YOLO("last.pt")`). Passing `resume=True` alongside base weights is silently ignored by the library. The script handles this automatically.
@@ -137,7 +139,7 @@ If `wandb` is not installed, training runs normally and tracking is skipped sile
 
 ```
 runs/
-└── spinexr/
+└── spinexr_yolo11s/
     ├── weights/
     │   ├── best.pt          ← highest val mAP checkpoint
     │   └── last.pt          ← last epoch checkpoint (used for resume)
@@ -158,7 +160,7 @@ from pathlib import Path
 
 metrics = [
     json.loads(line)
-    for line in Path("runs/spinexr/train_metrics.jsonl").read_text().splitlines()
+    for line in Path("runs/spinexr_yolo11s/train_metrics.jsonl").read_text().splitlines()
 ]
 # [{"epoch": 0, "box_loss": 1.23, "cls_loss": 0.45, "dfl_loss": 0.67,
 #   "mAP50": 0.12, "mAP50_95": 0.08}, ...]
