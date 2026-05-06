@@ -1,6 +1,7 @@
 """YOLOv8 training for SpineXR abnormality detection."""
 
 import json
+import logging
 from pathlib import Path
 
 import yaml
@@ -119,7 +120,7 @@ def _make_metrics_log_callback(log_path: Path):
             with open(log_path, "a") as f:
                 f.write(json.dumps(entry) + "\n")
         except Exception:
-            pass
+            logging.warning("Metrics log failed", exc_info=True)
 
     return _on_fit_epoch_end
 
