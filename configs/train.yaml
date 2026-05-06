@@ -1,66 +1,89 @@
-# SpineXR YOLOv8 Training Hyperparameters
-# Optimized for medical X-ray imaging
+# SpineXR YOLO11s Training — Tuned for RTX 4060 8GB local training
+# v2: incorporates lessons from failed YOLO11x batch=2 run (mAP50 0.245, 30h).
+# Root cause of v1 failure: batch=2 + 46x class imbalance → many batches missed
+# rare classes entirely. Confusion matrix showed 71-93% lesions predicted as
+# background. Fix is twofold: smaller model that fits batch=8, AND restore some
+# augmentation diversity (mosaic/mixup/copy_paste) to inject rare-class samples.
 
-# Model
-model: yolov8m.pt
+# Model — YOLO11s: 9.4M params, batch=8 fits 8GB VRAM with AMP
+model: yolo11s.pt
 data: configs/data.yaml
-epochs: 150
-patience: 30
-batch: 16
+epochs: 200                # ↑ from 150 — model needs longer to converge with mosaic
+patience: 40
+batch: 8                   # ↑↑ from prior YOLO11x batch=2 — biggest single fix
 imgsz: 1024
 device: 0
-seed: 42         # Reproducibility — fixed for all training runs
+seed: 42
 
-# Optimizer
+# Optimizer — slightly lower lr than v1 default (more stable on small batch)
 optimizer: AdamW
-lr0: 0.001
-lrf: 0.01
+lr0: 0.0008                # ↓ from 0.001 — gentler for AdamW + small batch
+lrf: 0.005
 weight_decay: 0.0005
-warmup_epochs: 5
+warmup_epochs: 5           # ↑ from 3 — longer warmup helps with new aug regime
 warmup_momentum: 0.8
+cos_lr: true
+nbs: 64                    # gradient accumulation 8x → effective batch 64
 
 # ============================================================
-# Augmentation (CONSERVATIVE for medical imaging)
+# Loss weights — KEY FIX for high false-negative rate
 # ============================================================
-# X-ray images are grayscale — no color augmentations
+# Prior run had recall 33%, precision 26% → model biased to "no detection".
+# Bumping cls forces stronger lesion-vs-background discrimination.
+box: 7.5                   # default
+cls: 1.0                   # ↑↑ from default 0.5 — fixes the "blind to lesions" bug
+dfl: 1.5                   # default
+fl_gamma: 2.0              # focal loss for 46x class imbalance
+label_smoothing: 0.05
+
+# ============================================================
+# Augmentation — RESTORED diversity but kept medically safe
+# ============================================================
+# Prior config disabled mosaic/mixup/copy_paste entirely. That preserved anatomy
+# but starved rare classes of training signal. Light versions inject diversity
+# without destroying spine geometry, and close_mosaic disables them late.
 hsv_h: 0.0
 hsv_s: 0.0
-hsv_v: 0.15
+hsv_v: 0.2
 
-# Geometric — very conservative (anatomy is orientation-sensitive)
-degrees: 5.0
-translate: 0.1
-scale: 0.2
+degrees: 8.0
+translate: 0.15            # ↑ slight from 0.1
+scale: 0.4                 # ↑ from 0.2 — better multi-scale lesion detection
 shear: 0.0
 perspective: 0.0
 
-# Flips
-flipud: 0.0       # NEVER flip vertically (spine has up/down semantics)
-fliplr: 0.5       # Horizontal flip is safe
+flipud: 0.0                # NEVER — spine has up/down semantics
+fliplr: 0.5
 
-# DISABLED — these destroy anatomical context in medical images
-mosaic: 0.0
-mixup: 0.0
-copy_paste: 0.0
+erasing: 0.2
+
+# Light augmentation — addresses the rare-class starvation
+mosaic: 0.3                # ↑ from 0.0 — was the biggest gap; kept light for anatomy
+close_mosaic: 30           # disable mosaic in last 30 epochs for clean convergence
+mixup: 0.1                 # ↑ from 0.0 — light regularization for rare classes
+copy_paste: 0.1            # ↑ from 0.0 — pastes rare lesions into other images
+
+# Multi-scale training — improves generalization across lesion sizes
+multi_scale: true
+
+# Regularization
+dropout: 0.1               # ↑ from 0.0 — prevents overfit (val loss rose after ep 80)
 
 # ============================================================
-# Loss tuning for class imbalance
-# ============================================================
-fl_gamma: 1.5     # Focal loss gamma (helps with Osteophytes dominance)
-
-# ============================================================
-# Logging and checkpoints
+# I/O and system — tuned for 32GB RAM, 10-core i5-12600KF
 # ============================================================
 project: runs
-name: spinexr
-exist_ok: true
+name: spinexr_local_v2
+exist_ok: false            # don't overwrite previous run
 plots: true
 save_period: 10
-amp: true             # mixed precision — required for Modal GPU
+amp: true                  # mixed precision — ~halves VRAM, mandatory for 8GB
+
+cache: ram                 # 3GB JPG dataset fits in 32GB RAM → 2-3x faster dataloader
+workers: 8                 # i5-12600KF (6P+4E), leave 2 cores for system
 
 # ============================================================
-# Experiment tracking (W&B)
+# Experiment tracking
 # ============================================================
-# Install: pip install "spinexr[training]"  then  wandb login
 wandb_project: spinexr
-wandb_entity: ""      # empty = personal account; set to your W&B team slug
+wandb_entity: ""
