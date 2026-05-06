@@ -55,27 +55,34 @@ def create_prototype_subset(
     img_out.mkdir(parents=True, exist_ok=True)
     lbl_out.mkdir(parents=True, exist_ok=True)
 
-    linked = 0
+    import shutil
+
+    copied_images = 0
+    missing_images = 0
     for image_id in sampled_ids:
         src_img = images_dir / f"{image_id}.jpg"
         src_lbl = labels_dir / f"{image_id}.txt"
         dst_img = img_out / f"{image_id}.jpg"
         dst_lbl = lbl_out / f"{image_id}.txt"
 
-        if src_img.exists() and not dst_img.exists():
-            # Use copy on Windows (symlinks require elevated permissions)
-            import shutil
+        # Use copy on Windows (symlinks require elevated permissions). Count
+        # only successful image copies — the previous `linked += 1` ran even
+        # when the source JPG was missing, silently inflating the manifest.
+        if src_img.exists():
+            if not dst_img.exists():
+                shutil.copy2(str(src_img), str(dst_img))
+            copied_images += 1
+        else:
+            missing_images += 1
 
-            shutil.copy2(str(src_img), str(dst_img))
         if src_lbl.exists() and not dst_lbl.exists():
-            import shutil
-
             shutil.copy2(str(src_lbl), str(dst_lbl))
-        linked += 1
 
     # Save sample manifest
     manifest = {"n_images": len(sampled_ids), "seed": seed, "image_ids": sorted(sampled_ids)}
     (output_dir / "sample_manifest.json").write_text(json.dumps(manifest, indent=2))
 
-    print(f"✓ Created prototype subset: {linked} images in {output_dir}")
+    print(f"✓ Created prototype subset: {copied_images} images in {output_dir}")
+    if missing_images:
+        print(f"  ⚠ {missing_images} sampled image_id(s) had no JPG on disk")
     return sampled_ids

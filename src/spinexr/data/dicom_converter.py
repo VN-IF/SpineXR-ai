@@ -96,10 +96,12 @@ def read_dicom_as_array(dicom_path: Path) -> np.ndarray:
     if getattr(ds, "PhotometricInterpretation", "MONOCHROME2") == "MONOCHROME1":
         pixel_array = pixel_array.max() - pixel_array
 
-    # Percentile clip discards the top/bottom 1% before linear scaling, so a
-    # single saturated pixel (metal implant, dead pixel) cannot collapse the
-    # bone–tissue range into a handful of 8-bit codes.
-    pmin, pmax = np.percentile(pixel_array, [1, 99])
+    # Percentile clip discards the top/bottom 0.5% before linear scaling.
+    # Wider than [1, 99] specifically so high-density surgical implants
+    # (one of the 7 lesion classes) keep their bright detail — at [1, 99]
+    # the implant pixels were systematically clipped into a single 8-bit
+    # value, which collapsed the class signal at preprocessing time.
+    pmin, pmax = np.percentile(pixel_array, [0.5, 99.5])
     if pmax > pmin:
         pixel_array = np.clip(pixel_array, pmin, pmax)
         pixel_array = (pixel_array - pmin) / (pmax - pmin) * 255.0
@@ -147,8 +149,14 @@ def convert_single_dicom(
     image = read_dicom_as_array(dicom_path)
     orig_h, orig_w = image.shape[:2]
 
-    image = apply_clahe(image, clip_limit, tile_grid)
+    # RESIZE BEFORE CLAHE. CLAHE's tile_grid (e.g. 8×8) is calibrated for
+    # the working resolution. Applying CLAHE at the native ~2500 px DICOM
+    # size gives ~310 px tiles, then downsampling 2.5× smears the per-tile
+    # histogram boundaries and over-amplifies fine noise that masquerades
+    # as osteophyte edges. Resizing first keeps tiles at ~128 px on the
+    # 1024 px working image — the regime CLAHE was designed for.
     image = resize_longest_side(image, target_size)
+    image = apply_clahe(image, clip_limit, tile_grid)
     new_h, new_w = image.shape[:2]
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

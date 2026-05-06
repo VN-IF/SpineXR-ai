@@ -77,7 +77,6 @@ def validate_split(split_txt: Path, data_root: Path, split_name: str) -> bool:
         return False
 
     errors: list[str] = []
-    warnings: list[str] = []
     class_counts: Counter[int] = Counter()
     empty_labels = 0
     total_bboxes = 0
@@ -119,9 +118,13 @@ def validate_split(split_txt: Path, data_root: Path, split_name: str) -> bool:
                 if val < 0.0 or val > 1.0:
                     errors.append(f"{label_path.name}:{line_num} - {name}={val:.4f} out of [0,1]")
             if w < 1e-6 or h < 1e-6:
-                warnings.append(
+                # Promoted from warning to error: ultralytics turns these into
+                # NaN box loss at training time, which silently destabilises the
+                # whole run. Better to fail validation.
+                errors.append(
                     f"{label_path.name}:{line_num} - Degenerate bbox (w={w:.6f}, h={h:.6f})"
                 )
+                continue
 
             class_counts[class_id] += 1
             total_bboxes += 1
@@ -147,11 +150,6 @@ def validate_split(split_txt: Path, data_root: Path, split_name: str) -> bool:
             count = class_counts[cls_id]
             pct = count / total_bboxes * 100
             print(f"  [{cls_id}] {name:25s}: {count:6d} ({pct:5.1f}%)")
-
-    if warnings:
-        print(f"\n⚠ {len(warnings)} warnings:")
-        for w in warnings[:5]:
-            print(f"  {w}")
 
     if errors:
         print(f"\n✗ {len(errors)} errors:")
