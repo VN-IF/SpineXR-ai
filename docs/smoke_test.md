@@ -1,228 +1,121 @@
-# Smoke test — verify train pipeline trước khi chạy 30h
+# Pre-flight & smoke tests — verify train pipeline trước khi chạy 30h
 
-Ai đã có CUDA chạy được full GPU thì làm trước; máy không có CUDA chỉ verify được schema (ultralytics key alignment), không verify được forward/backward thật.
+Lần trước (YOLO11x, batch=2) chạy 30h ra mAP50 = 0.245. Giờ pipeline có 2 lớp tự động chặn các kiểu lỗi đã từng gặp.
 
-## Tại sao cần smoke test
+## Workflow chuẩn trước mỗi long run
 
-Lần trước (YOLO11x, batch=2) chạy 30h ra mAP50 = 0.245. Smoke test 1-2 epoch trên fraction nhỏ catch được:
+```bash
+make preflight    # automated config + GPU smoke checks (~1 phút trên GPU box)
+make sanity       # overfit-1-batch (~5 phút trên GPU box)
+make train        # full 150-epoch run
+make eval         # mAP@0.5 + per-class AP50 trên val
+make eval SPLIT=test    # 1 lần duy nhất, không retune sau bước này
+```
 
-- Key không hợp lệ trong `train.yaml` (vd. `fl_gamma` đã bị ultralytics 8.4+ loại bỏ → SystemExit ngay khi vào `model.train()`)
-- Path resolution sai (`configs/data.yaml` `path: ../data` phụ thuộc `datasets_dir` trong `~/.config/Ultralytics/settings.json`)
-- VRAM OOM với batch=8 + imgsz=1024 + multi_scale
-- Callback `_make_metrics_log_callback` ghi `train_metrics.jsonl` đúng schema
-- W&B `wandb_id.txt` được tạo đúng chỗ trong lần init đầu
+`make preflight && make sanity && make train` đảm bảo training chỉ start nếu cả hai lớp pass — exit code khác 0 chặn make train.
 
 ---
 
-## Pre-flight
+## Lớp 1 — `make preflight`
 
+Pytest tests trong [tests/test_pipeline_preflight.py](tests/test_pipeline_preflight.py).
+
+**CPU-only (luôn chạy):**
+
+| Test | Catch lỗi |
+|---|---|
+| `TestSchemaAlignment` | Key sai chính tả / đã bị ultralytics loại bỏ (vd. `fl_gamma` 8.4+ → SystemExit) |
+| `TestNoOpKeysAbsent` | `copy_paste`, `dropout`, `fl_gamma` — silent no-op trên detection |
+| `TestAnatomicalSafety` | `flipud=0`, `erasing=0`, `hsv=0` — augmentation huỷ tín hiệu y khoa |
+| `TestEarlyStopMosaicSafety` | `patience > close_mosaic` — early stop không fire trong mosaic phase |
+| `TestStrideCompatibility` | `imgsz % 32 == 0` |
+| `TestFreezeContract` | `freeze: 10` còn trong config (drift sẽ silently bỏ freeze fix) |
+| `TestDatasetResolution` | `data.yaml` trỏ đúng splits (skip nếu chưa `make data`) |
+| `TestPerClassMetricsCallback` | `_per_class_metrics` extract đúng schema validator + fail-soft khi schema đổi |
+
+**GPU-only (auto-skip nếu không có CUDA):**
+
+| Test | Catch lỗi |
+|---|---|
+| `test_freeze_10_actually_freezes_layers` | Ultralytics có honour `freeze: 10` không (kiểm `requires_grad`) |
+| `test_jsonl_has_per_class_ap50` | JSONL có `AP50_<class>` keys (rare-class collapse detector) |
+| `test_worst_case_multi_scale_under_8gb` | Peak VRAM tại **batch=8 imgsz=1536 amp=true** (multi_scale upper bound) < 7000 MB |
+| `test_peak_memory_reported` | Diagnostic — in peak VRAM ra stdout để debug khi gần threshold |
+
+GPU tests dùng 2 fixtures: `gpu_smoke_run` (640/4 cho freeze + JSONL, ~2 phút) và `worst_case_vram_run` (1536/8 amp cho VRAM, ~1-2 phút). Total ~3-4 phút trên RTX 4060.
+
+Chạy riêng nhóm CPU:
 ```bash
-# 1) venv + deps
-source .venv/bin/activate
-pip install -e ".[training]"
-
-# 2) Dataset đã có (3GB JPGs + labels + splits)
-ls data/processed_jpg | head            # phải có *.jpg
-ls data/yolo_labels | head               # phải có *.txt
-ls data/splits/                          # train.txt, val.txt, test.txt, split_info.json
-
-# 3) W&B login một lần (smoke test sẽ disable wandb để khỏi tạo run rác)
-wandb login
-```
-
-Nếu ultralytics báo `Dataset 'configs/data.yaml' images not found, missing path '.../SPINEXR_AI_AGENT/data/splits/val.txt'`:
-
-```bash
-# Vá datasets_dir cho repo này (chỉ làm 1 lần / máy)
-python -c "from ultralytics import settings; settings.update({'datasets_dir': '$(pwd)'})"
-```
-
----
-
-## Smoke test 1 — schema only (chạy ở mọi máy, kể cả không CUDA)
-
-Catch được `fl_gamma`, `label_smoothing`, key sai chính tả… **trước khi** load model / dataset.
-
-```bash
-python -c "
-from ultralytics.cfg import check_dict_alignment, DEFAULT_CFG_DICT
-import yaml
-with open('configs/train.yaml') as f:
-    cfg = yaml.safe_load(f)
-for k in ['wandb_project','wandb_entity','deterministic','model','data']:
-    cfg.pop(k, None)
-check_dict_alignment(DEFAULT_CFG_DICT, cfg)
-print('OK: all keys aligned')
-"
-```
-
-Expect: `OK: all keys aligned` (có thể kèm warning `label_smoothing deprecated` — không sao).
-Fail: `SystemExit: '<key>' is not a valid YOLO argument` → xoá/đổi tên key trong `train.yaml`.
-
----
-
-## Smoke test 2 — full pipeline 1 epoch trên GPU
-
-Cần CUDA. Chạy trên fraction = 1% data + epochs=2 + batch nhỏ để xong trong < 5 phút.
-
-```bash
-WANDB_MODE=disabled python -c "
-import yaml
-from ultralytics import YOLO
-with open('configs/train.yaml') as f:
-    cfg = yaml.safe_load(f)
-for k in ['wandb_project','wandb_entity','deterministic']:
-    cfg.pop(k, None)
-
-# Override để smoke test nhanh, KHÔNG đụng vào file
-cfg.update(dict(
-    epochs=2,
-    name='smoketest',
-    exist_ok=True,
-    plots=False,
-    save_period=-1,
-    cache=False,           # khỏi nuốt 3GB RAM
-    workers=2,
-    multi_scale=False,     # ổn định để debug
-    batch=4,               # ↓ phòng OOM
-    imgsz=640,             # ↓ tốc độ
-    fraction=0.01,         # 1% data
-))
-model_name = cfg.pop('model'); data = cfg.pop('data')
-m = YOLO(model_name)
-m.train(data=data, **cfg)
-print('SMOKE TEST OK')
-"
-```
-
-Expect cuối log:
-
-- `1 epoch completed in ...` × 2
-- `Results saved to runs/smoketest`
-- `SMOKE TEST OK`
-
-Verify outputs:
-
-```bash
-cat runs/smoketest/train_metrics.jsonl   # 2 dòng JSON, có mAP50 và mAP50_95
-ls runs/smoketest/weights/                # last.pt và best.pt
-# wandb_id.txt KHÔNG nên tồn tại vì WANDB_MODE=disabled
+pytest tests/test_pipeline_preflight.py -v -k "not Gpu"
 ```
 
 ---
 
-## Smoke test 3 — resume path
+## Lớp 2 — `make sanity`
 
-Test riêng W&B run-id persistence (review của baoanhtran):
+[scripts/sanity_overfit.py](scripts/sanity_overfit.py) — overfit 16 ảnh có ≥1 bbox / 30 epoch / no aug / high LR. Pass khi mỗi loss drop > 70%.
 
-```bash
-# Lần 1: chạy 1 epoch không disable wandb
-python -c "
-import yaml, sys
-from ultralytics import YOLO
-sys.path.insert(0, 'src')
-from spinexr.training.train import train_model
-from pathlib import Path
+Bảng triệu chứng → nguyên nhân khi sanity fail:
 
-# Tạo config tạm chỉ 1 epoch
-import shutil
-shutil.copy('configs/train.yaml', '/tmp/smoke.yaml')
-"
-
-# Hoặc đơn giản hơn: bằng tay trong runs/smoketest/, kiểm tra
-ls runs/smoketest/wandb_id.txt 2>/dev/null && echo "run_id persisted ✓"
-
-# Lần 2: resume
-python scripts/train.py --resume --weights runs/smoketest/weights/last.pt
-# Expect: cùng W&B run id (không tạo run mới trên UI)
-```
-
-Trên W&B UI → project `spinexr` → run `smoketest` chỉ là 1 run duy nhất, loss curves nối liền hai lần chạy.
+| Triệu chứng | Nguyên nhân hay gặp |
+|---|---|
+| `cls_loss` không giảm | Class ID lệch (off-by-one, id ngoài [0..6]) |
+| `box_loss` không giảm | Label x/y swap, img_w/img_h truyền nhầm |
+| `dfl_loss` ổn định plateau cao | Box quá nhỏ sau resize (sub-pixel) |
+| Cả 3 loss flat | `data.yaml` sai split, hoặc preprocessing wipe signal |
 
 ---
 
-## Smoke test 4 — VRAM / batch fit
+## Đo noise floor (1 lần / setup)
 
-Trước khi chạy full 150 epoch trên RTX 4060 8GB, check 1 batch để chắc batch=8 + imgsz=1024 + AMP không OOM:
-
-```bash
-WANDB_MODE=disabled python -c "
-import yaml
-from ultralytics import YOLO
-with open('configs/train.yaml') as f:
-    cfg = yaml.safe_load(f)
-for k in ['wandb_project','wandb_entity','deterministic']:
-    cfg.pop(k, None)
-cfg.update(dict(epochs=1, name='vram_check', exist_ok=True,
-                plots=False, save_period=-1, fraction=0.005))
-model_name = cfg.pop('model'); data = cfg.pop('data')
-YOLO(model_name).train(data=data, **cfg)
-" 2>&1 | grep -iE "(memory|cuda|oom|batch)" | head
-```
-
-Nếu OOM → giảm `batch: 8 → 6 → 4` và bù lại bằng `nbs: 64` giữ nguyên (gradient accumulation tự nhân lên).
-
----
-
-## Sau smoke test — chạy thật
+`deterministic: false` → 2 lần cùng `seed: 42` vẫn khác mAP ±0.01-0.03 do cuDNN. Không có noise floor, không thể nói "config mới tăng mAP 0.05" là tín hiệu hay nhiễu.
 
 ```bash
-# Xoá run smoke để khỏi nhầm
-rm -rf runs/smoketest runs/vram_check
-
-# Chạy full
 make train
-# = python scripts/train.py
-```
-
-Nếu rớt giữa chừng:
-
-```bash
-python scripts/train.py --resume   # auto-detect runs/spinexr_yolo11s/weights/last.pt
-```
-
----
-
-## Đo noise floor (BẮT BUỘC trước khi tuyên bố cải thiện)
-
-`deterministic: false` mặc định → 2 lần chạy cùng `seed: 42` vẫn khác mAP ±0.01-0.03 do cuDNN. Nếu chưa biết noise floor, không thể nói "config mới tăng mAP 0.05" là tín hiệu hay nhiễu.
-
-**Một lần làm, dùng cho mọi so sánh sau này:**
-
-```bash
-# Chạy 1: baseline với train.yaml hiện tại (đầy đủ 150 epoch)
-make train
-# Đổi tên run để khỏi đè lần 2:
 mv runs/spinexr_yolo11s runs/spinexr_yolo11s_seed42_run1
 
-# Chạy 2: cùng seed, cùng config — chỉ khác cuDNN nondeterminism
 make train
 mv runs/spinexr_yolo11s runs/spinexr_yolo11s_seed42_run2
 ```
-
-Compare:
 
 ```python
 import json
 def best_map50(run):
     return max(json.loads(l)['mAP50']
                for l in open(f'runs/{run}/train_metrics.jsonl'))
-
-m1 = best_map50('spinexr_yolo11s_seed42_run1')
-m2 = best_map50('spinexr_yolo11s_seed42_run2')
-print(f'Δ noise floor = {abs(m1-m2):.4f}')
+print(f'Δ noise floor = {abs(best_map50("..._run1") - best_map50("..._run2")):.4f}')
 # Quy tắc: chỉ tin các thay đổi config có Δ mAP > 2× noise floor.
 ```
 
-Nếu không có thời gian chạy 2 × 30h, làm version rút gọn: `epochs: 30 fraction: 0.2` → noise floor đo được sẽ là cận trên (ngắn hơn = nhiễu hơn).
+Không có 2 × 30h? Rút gọn: `epochs: 30 fraction: 0.2` đo cận trên (ngắn = nhiễu hơn).
 
 ---
 
-## Báo bug về cho team
+## Cái KHÔNG có trong test suite
 
-Nếu smoke test fail, ghi lại:
+- **W&B resume continuity** — cần wandb login + network. Cách verify thủ công:
 
-- Phiên bản ultralytics: `python -c "import ultralytics; print(ultralytics.__version__)"`
-- Phiên bản torch + CUDA: `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`
-- Output đầy đủ (đặc biệt 30 dòng cuối)
-- File `train.yaml` đang dùng (commit hash)
+  ```bash
+  python scripts/train.py                     # đến giữa thì Ctrl+C
+  ls runs/spinexr_yolo11s/wandb_id.txt        # phải tồn tại
+  python scripts/train.py --resume
+  ```
+
+  Trên W&B UI → project `spinexr` → **chỉ 1 run duy nhất**, loss curves liền mạch.
+
+- **Path resolution debug khi test skip** — nếu `TestDatasetResolution` skip với "Dataset not materialised":
+
+  ```bash
+  python -c "from ultralytics import settings; settings.update({'datasets_dir': '$(pwd)'})"
+  ```
+
+---
+
+## Báo bug về team
+
+Khi `make preflight` hoặc `make sanity` fail, attach:
+
+- `python -c "import ultralytics; print(ultralytics.__version__)"`
+- `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`
+- Output đầy đủ của make command (`make preflight 2>&1 | tee preflight.log`)
+- Commit hash của `train.yaml` (`git log -1 --format=%H -- configs/train.yaml`)
