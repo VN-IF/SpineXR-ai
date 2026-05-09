@@ -44,11 +44,11 @@ test: ## Run tests
 # Data Pipeline
 # =============================================================================
 
-verify: ## Verify SHA256 checksums of data/raw/ against SHA256SUMS.txt
-	$(PYTHON) scripts/verify_checksums.py --workers 8
-
 organize: ## Move raw data into data/raw/ structure
 	$(PYTHON) scripts/organize_raw_data.py
+
+verify: ## Verify SHA256 checksums of data/raw/ against SHA256SUMS.txt
+	$(PYTHON) scripts/verify_checksums.py --workers 8
 
 convert: ## Convert DICOM files to JPG with CLAHE
 	$(PYTHON) scripts/convert_dicoms.py --workers 8
@@ -62,7 +62,7 @@ split: ## Split dataset into train/val
 validate: ## Validate processed dataset
 	$(PYTHON) scripts/validate_data.py
 
-data: organize convert labels split validate ## Run full data pipeline
+data: organize verify convert labels split validate ## Run full data pipeline
 
 # =============================================================================
 # Training & Deploy
