@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Reorganize raw VinDr-SpineXR data into the 3-tier directory structure.
+"""Reorganize raw VinDr-SpineXR data into the directory structure.
 
-Moves data/ contents into data/raw/ and creates data/interim/ and data/processed/ trees.
+Moves data/ contents into data/raw/ and creates data/interim/ trees.
 Uses os.rename (instant on same filesystem — no copy needed for 37GB).
 
 Usage:
@@ -60,23 +60,9 @@ def organize() -> None:
         (interim_dir / subdir).mkdir(parents=True, exist_ok=True)
     print("[OK] Created data/interim/images/{train,test}/")
 
-    # Create processed directory structure
-    processed_dir = DATA_DIR / "processed"
-    for subdir in [
-        "images/train",
-        "images/val",
-        "images/test",
-        "labels/train",
-        "labels/val",
-        "labels/test",
-    ]:
-        (processed_dir / subdir).mkdir(parents=True, exist_ok=True)
-    print("[OK] Created data/processed/{images,labels}/{train,val,test}/")
-
     print("\n[OK] Data reorganization complete!")
-    print(f"  Raw data:      {raw_dir}")
-    print(f"  Interim data:  {interim_dir}")
-    print(f"  Processed data:{processed_dir}")
+    print(f"  Raw data:     {raw_dir}")
+    print(f"  Interim data: {interim_dir}")
 
 
 if __name__ == "__main__":
