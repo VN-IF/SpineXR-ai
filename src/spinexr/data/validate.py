@@ -10,12 +10,14 @@ Reads `data/splits/{train,val,test}.txt` (path-list format) plus
    `images/` -> `labels/` and `.jpg` -> `.txt`).
 5. Label coordinates are in [0, 1], class IDs are valid, no degenerate bboxes.
 6. Class distribution per split.
+7. Every image is readable and has non-zero dimensions.
 """
 
 import json
 from collections import Counter
 from pathlib import Path
 
+import cv2
 from tqdm import tqdm
 
 from spinexr.constants import CLASS_NAMES, NUM_CLASSES
@@ -32,6 +34,16 @@ def _label_path_for(image_rel_path: str, data_root: Path) -> Path:
     """Derive the YOLO label path from an image path (mirrors YOLOv8 convention)."""
     label_rel = image_rel_path.replace("/images/", "/labels/", 1).rsplit(".", 1)[0] + ".txt"
     return data_root / label_rel
+
+
+def _check_image_readable(image_path: Path) -> str | None:
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return "unreadable image (cv2.imread returned None)"
+    h, w = img.shape[:2]
+    if h == 0 or w == 0:
+        return f"zero-sized image ({w}x{h})"
+    return None
 
 
 def check_no_leakage(splits_dir: Path) -> bool:
@@ -77,6 +89,9 @@ def validate_split(split_txt: Path, data_root: Path, split_name: str) -> bool:
         return False
 
     errors: list[str] = []
+    unreadable_images: dict[str, str] = {}
+    # Cache decode results since train.txt can include duplicates from oversampling.
+    decode_cache: dict[str, str | None] = {}
     class_counts: Counter[int] = Counter()
     empty_labels = 0
     total_bboxes = 0
@@ -87,6 +102,13 @@ def validate_split(split_txt: Path, data_root: Path, split_name: str) -> bool:
         image_path = data_root / image_rel
         if not image_path.exists():
             missing_images += 1
+            continue
+
+        if image_rel not in decode_cache:
+            decode_cache[image_rel] = _check_image_readable(image_path)
+        decode_error = decode_cache[image_rel]
+        if decode_error:
+            unreadable_images.setdefault(image_rel, decode_error)
             continue
 
         label_path = _label_path_for(image_rel, data_root)
@@ -133,6 +155,9 @@ def validate_split(split_txt: Path, data_root: Path, split_name: str) -> bool:
         errors.append(f"{missing_images} image(s) listed in split but missing on disk")
     if missing_labels:
         errors.append(f"{missing_labels} image(s) without a corresponding label file")
+    if unreadable_images:
+        sample = ", ".join([f"{p} [{reason}]" for p, reason in list(unreadable_images.items())[:5]])
+        errors.append(f"{len(unreadable_images)} unreadable image(s) (first 5): {sample}")
 
     n_studies = _study_count_from_split_info(split_txt.parent / "split_info.json", split_name)
 
