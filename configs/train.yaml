@@ -5,39 +5,40 @@
 # ============================================================
 # Model & data
 # ============================================================
-model: yolo11s.pt          # 9.4M params, fits batch=8 @ imgsz=1024 with AMP
-data: configs/data.yaml
+model: yolo11s.pt # 9.4M params, fits batch=8 @ imgsz=1024 with AMP
+data: data.yaml
 epochs: 150
-patience: 35               # > close_mosaic (30): guarantees that the no-improvement
-                           # window crossing the mosaic-off boundary always sees at
-                           # least 5 clean-distribution epochs before early stop fires.
-                           # patience=25 (< close_mosaic) could fire entirely inside
-                           # the mosaic phase if a peak happened early.
+patience:
+    35 # > close_mosaic (30): guarantees that the no-improvement
+    # window crossing the mosaic-off boundary always sees at
+    # least 5 clean-distribution epochs before early stop fires.
 batch: 8
 imgsz: 1024
 device: 0
 seed: 42
-deterministic: false       # set true for byte-identical reproducibility (slower)
-freeze: 10                 # freeze first 10 layers (backbone + early neck) so their
-                           # COCO BatchNorm stats are NOT updated by our batch=8
-                           # training. Critical when (a) batch is too small for stable
-                           # BN running stats and (b) many batches contain zero
-                           # positives for rare lesion classes (Vertebral collapse,
-                           # Foraminal stenosis). Backbone is frozen — head still trains.
+deterministic: false # set true for byte-identical reproducibility (slower)
+freeze:
+    0 # freeze first 0 layers (backbone + early neck) so their
+    # COCO BatchNorm stats are NOT updated by our batch=8
+    # training. Critical when (a) batch is too small for stable
+    # BN running stats and (b) many batches contain zero
+    # positives for rare lesion classes (Vertebral collapse,
+    # Foraminal stenosis). Backbone is frozen — head still trains.
 
 # ============================================================
 # Optimizer
 # ============================================================
 optimizer: AdamW
-lr0: 0.0008                # gentle for AdamW + small batch
-lrf: 0.005
-weight_decay: 0.0005
-warmup_epochs: 5
+lr0: 0.0003 # lower: more params train with gentler LR to avoid overfit
+lrf: 0.01
+weight_decay: 0.001 # higher: counter overfitting (was 0.0005)
+warmup_epochs: 3
 warmup_momentum: 0.8
 cos_lr: true
-nbs: 64                    # ultralytics auto-computes accumulate = nbs/batch = 8.
-                           # NOTE: BatchNorm still sees only 8 samples/forward —
-                           # gradient accumulation does NOT fix BN noise.
+nbs:
+    64 # ultralytics auto-computes accumulate = nbs/batch = 8.
+    # NOTE: BatchNorm still sees only 8 samples/forward —
+    # gradient accumulation does NOT fix BN noise.
 
 # ============================================================
 # Loss weights
@@ -46,10 +47,9 @@ nbs: 64                    # ultralytics auto-computes accumulate = nbs/batch = 
 # Bumping it does NOT directly rebalance 46× class imbalance — it only makes
 # classification gradient stronger relative to box/dfl. For real rare-class
 # rescue we'd need oversampling at the dataloader level (TODO in splitter).
-box: 7.5                   # default
-cls: 1.5                   # 3× default — favours classification over localisation,
-                           # accepting that rare-class recall may still trail.
-dfl: 1.5                   # default
+box: 7.5 # default
+cls: 1.0 # back to default — 1.5 amplified majority class gradient, worsening overfit
+dfl: 1.5 # default
 
 # ============================================================
 # Augmentation — medically conservative
@@ -64,11 +64,12 @@ scale: 0.4
 shear: 0.0
 perspective: 0.0
 
-flipud: 0.0                # NEVER — spine has up/down semantics
+flipud: 0.0 # NEVER — spine has up/down semantics
 fliplr: 0.5
 
-erasing: 0.0               # OFF — random erasing can wipe the lesion itself
-                           # on rare-class samples (one lesion / image is common).
+erasing:
+    0.0 # OFF — random erasing can wipe the lesion itself
+    # on rare-class samples (one lesion / image is common).
 
 # Mosaic OFF — spine X-rays have a strong vertical anatomical axis (sacrum
 # at bottom, cervical at top). Mosaic cuts and re-tiles 4 images, destroying
@@ -77,25 +78,29 @@ erasing: 0.0               # OFF — random erasing can wipe the lesion itself
 # controlled ablation shows it helps rare classes.
 # copy_paste needs polygon masks (we have detection only, no-op in 8.4+).
 mosaic: 0.0
-close_mosaic: 30           # kept > 0 in case mosaic is re-enabled; harmless when 0.
-mixup: 0.1                 # very light; regularisation only
+close_mosaic: 30 # kept > 0 in case mosaic is re-enabled; harmless when 0.
+mixup: 0.15 # slightly stronger regularisation (was 0.1)
 
-# Multi-scale training — improves generalisation across lesion sizes
-multi_scale: true
+# Multi-scale training disabled: crashes under AMP via PyTorch's _decomp bilinear
+# path (ZeroDivisionError when ns contains 0). scale=0.4 already provides per-image
+# scale variation; multi-scale would also drop batch res to 512px, too coarse for
+# fine spinal anatomy at imgsz=1024.
+multi_scale: false
 
 # ============================================================
 # I/O and system — 32GB RAM, 10-core i5-12600KF
 # ============================================================
 project: runs
-name: spinexr_yolo11s
-exist_ok: false            # don't overwrite an existing run
+name: spinexr_yolo11s_v2
+exist_ok: false # don't overwrite an existing run
 plots: true
 save_period: 10
-amp: true                  # mandatory for 8GB VRAM
+amp: true # mandatory for 8GB VRAM
 
-cache: ram                 # 3GB JPG dataset fits → 2-3× faster dataloader
-workers: 4                 # ↓ from 8: with cache=ram on Windows, each spawned
-                           # worker can copy the cache; 4 is safer on 32GB RAM.
+cache: ram # 3GB JPG dataset fits → 2-3× faster dataloader
+workers:
+    4 # ↓ from 8: with cache=ram on Windows, each spawned
+    # worker can copy the cache; 4 is safer on 32GB RAM.
 
 # ============================================================
 # Experiment tracking

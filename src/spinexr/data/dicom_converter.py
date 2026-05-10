@@ -147,6 +147,8 @@ def convert_single_dicom(
         (orig_width, orig_height, new_width, new_height)
     """
     image = read_dicom_as_array(dicom_path)
+    if image.size == 0 or image.shape[0] == 0 or image.shape[1] == 0:
+        raise ValueError("Empty pixel array after DICOM decode")
     orig_h, orig_w = image.shape[:2]
 
     # RESIZE BEFORE CLAHE. CLAHE's tile_grid (e.g. 8×8) is calibrated for
@@ -158,9 +160,13 @@ def convert_single_dicom(
     image = resize_longest_side(image, target_size)
     image = apply_clahe(image, clip_limit, tile_grid)
     new_h, new_w = image.shape[:2]
+    if new_h == 0 or new_w == 0:
+        raise ValueError("Zero-sized image after resize/CLAHE")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(output_path), image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    ok = cv2.imwrite(str(output_path), image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise ValueError("Failed to write JPG")
 
     return orig_w, orig_h, new_w, new_h
 

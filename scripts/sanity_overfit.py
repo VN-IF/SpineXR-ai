@@ -17,6 +17,13 @@ minutes here saves a wasted overnight run.
 Pass criterion: cls + box + dfl loss should drop by >70% from epoch 1 to
 epoch 30 on the mini-batch. If it plateaus, your data pipeline has a bug.
 
+Note on `nbs`: ultralytics defaults `nbs=64` (nominal batch size) and
+auto-computes `accumulate = max(round(nbs / batch), 1)`. With our
+sanity setup (batch=16, 1 batch per epoch), the default would mean only
+~7 real optimizer steps over 30 epochs — sanity would falsely fail with
+0% loss drop. We force `nbs=batch` so accumulate=1 and every batch
+triggers an optimizer step.
+
 Usage:
     python scripts/sanity_overfit.py                   # 16 images, 30 epochs
     python scripts/sanity_overfit.py --n-images 8 --epochs 50
@@ -104,6 +111,7 @@ def main(
             epochs=epochs,
             imgsz=imgsz,
             batch=n_images,  # whole "dataset" is one batch
+            nbs=n_images,  # disable grad accumulation — see note below
             patience=0,  # never early-stop a sanity check
             optimizer="AdamW",
             lr0=1e-3,  # higher than prod: we WANT to memorise
