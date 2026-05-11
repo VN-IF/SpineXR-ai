@@ -14,7 +14,6 @@ Detailed explanation of configuration files in the SpineXR AI service.
 | `configs/inference.yaml` | Runtime config for API/deploy | When changing confidence threshold, device |
 | `.env` | Secrets + per-environment values | On each machine/environment |
 | `.env.example` | Template for `.env` (committed to git) | When adding a new env var |
-| `.pre-commit-config.yaml` | Git hooks that run before each commit | Rarely |
 | `Makefile` | Shortcuts for commonly used commands | When adding a new workflow |
 | `Dockerfile` + `docker-compose.yml` | Containerize training and API | When changing the runtime environment |
 
@@ -334,31 +333,12 @@ If there is only `.env` (gitignored), new team members won't know which env vars
 
 ---
 
-## 6. `.pre-commit-config.yaml` — Automatic git hooks
-
-Runs automatically before every `git commit`:
-
-| Hook | Purpose |
-|---|---|
-| `ruff --fix` | Lint Python code, auto-fix style issues |
-| `ruff-format` | Format code (Black-like) |
-| `trailing-whitespace` | Remove trailing whitespace |
-| `end-of-file-fixer` | Ensure files end with a newline |
-| `check-yaml` | Validate YAML syntax |
-| `check-added-large-files` | Block commits of files > 500KB (protects DICOM/weights) |
-| `detect-private-key` | Block commits if a secret is detected |
-| `check-merge-conflict` | Block commits with `<<<<<<` markers |
-
-Set up once via `make setup`. After that it runs automatically.
-
----
-
-## 7. `Makefile` — Workflow shortcuts
+## 6. `Makefile` — Workflow shortcuts
 
 Acts as the "single entry point" for all workflows:
 
 ```makefile
-make setup       # Create venv + install dependencies + pre-commit
+make setup       # Create venv + install dependencies
 make data        # Data pipeline: organize → convert → labels → split
 make train       # Train the YOLO model
 make deploy      # Deploy to Modal.com
@@ -373,9 +353,11 @@ Benefits:
 - Target names are short, easier to remember than full commands
 - Dependencies between targets are handled by Make
 
+Code quality (lint, format) is now an opt-in step — run `make lint` and `make test` before pushing.
+
 ---
 
-## 8. Relationships between config files
+## 7. Relationships between config files
 
 ```
                     ┌──────────────────┐

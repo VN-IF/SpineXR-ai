@@ -36,6 +36,11 @@ build/
 venv/
 env/
 
+# === Tooling caches ===
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
 # === Jupyter ===
 .ipynb_checkpoints/
 
