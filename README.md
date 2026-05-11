@@ -26,7 +26,7 @@ cd SpineXR-ai
 make setup
 ```
 
-`make setup` creates `.venv/`, installs all dependencies (core + api + dev), and installs pre-commit hooks.
+`make setup` creates `.venv/` and installs all dependencies (core + api + dev).
 
 Then activate the virtual environment:
 

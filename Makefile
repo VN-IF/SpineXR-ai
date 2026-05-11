@@ -23,9 +23,8 @@ venv: ## Create virtual environment
 	@echo "Virtual environment created at $(VENV_DIR)/"
 	@echo "Activate it with:  source $(VENV_DIR)/bin/activate"
 
-setup: venv ## Create venv + install all dependencies + pre-commit hooks
+setup: venv ## Create venv + install all dependencies
 	$(PIP) install -e ".[dev,api,deploy]"
-	$(VENV_DIR)/bin/pre-commit install
 	@echo ""
 	@echo "Setup complete! Activate venv:  source $(VENV_DIR)/bin/activate"
 
