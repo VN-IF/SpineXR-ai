@@ -1,11 +1,18 @@
-"""YOLOv8 training for SpineXR abnormality detection."""
+"""Training entry point for the SpineXR detection pipelines.
+
+Supports two Ultralytics-compatible families dispatched by model name:
+    - YOLO  (yolo11s.pt, yolo11s-p2.yaml, ...)   → ultralytics.YOLO
+    - RTDETR (rtdetr-l.pt, rtdetr-x.pt, ...)     → ultralytics.RTDETR
+Sparse R-CNN (configs/train_sparse_rcnn.yaml) is NOT handled here — it
+requires MMDetection and a separate runner; see the config file for setup.
+"""
 
 import json
 import logging
 from pathlib import Path
 
 import yaml
-from ultralytics import YOLO
+from ultralytics import RTDETR, YOLO
 
 from spinexr.constants import RANDOM_SEED
 from spinexr.utils import set_seed
@@ -192,15 +199,26 @@ def _resolve_data_path(data_path: str | Path, config_path: Path | None = None) -
     return str(path)
 
 
+def _select_model_class(model_name: str):
+    """Return ultralytics.RTDETR for rtdetr-* model names, else ultralytics.YOLO.
+
+    Both classes expose the same .train() / .add_callback() API so the rest
+    of train_model() is framework-agnostic. The metrics callback reads
+    trainer.loss_names which RT-DETR populates as ('giou_loss', 'cls_loss',
+    'l1_loss') — handled generically by _make_metrics_log_callback.
+    """
+    return RTDETR if model_name.lower().startswith("rtdetr") else YOLO
+
+
 def train_model(
     config_path: Path,
     resume: bool = False,
     weights: Path | None = None,
 ) -> None:
-    """Train YOLOv8 model using configuration from YAML file.
+    """Train a SpineXR detection pipeline from a YAML config.
 
     Args:
-        config_path: Path to train.yaml configuration file.
+        config_path: Path to a pipeline config YAML (configs/train_*.yaml).
         resume: If True, resume from last checkpoint.
         weights: Explicit checkpoint path for resume (overrides auto-detect).
             Ignored when resume is False.
@@ -256,7 +274,8 @@ def train_model(
     name = config.get("name", "spinexr")
     log_path = project_dir / name / "train_metrics.jsonl"
 
-    model = YOLO(model_name)
+    model_cls = _select_model_class(model_name)
+    model = model_cls(model_name)
     model.add_callback("on_fit_epoch_end", _make_metrics_log_callback(log_path))
     if _WANDB:
         model.add_callback("on_fit_epoch_end", _make_last_pt_callback())
@@ -271,13 +290,13 @@ def train_prototype(
     seed: int = RANDOM_SEED,
     config_path: Path | None = None,
 ) -> None:
-    """Quick training run on prototype subset (Week 1).
+    """Toolchain smoke test — quick YOLO11s run on a 500-image subset.
 
-    Uses YOLO11s — the SAME model as production train.yaml. Prior version
-    used a different backbone (v8n / 11n) for "speed", but smaller
-    backbones underfit the rare classes and gave prototype findings that
-    did not transfer to the production run. With cache=ram + AMP, YOLO11s
-    on a 500-image prototype subset still completes in well under an hour.
+    Not representative of any of the three benchmarked pipelines (Sparse
+    R-CNN baseline, YOLO11s+P2, RT-DETR-l) — its purpose is to verify the
+    Ultralytics + dataset + W&B + callback wiring works end-to-end on a
+    short schedule. For correctness signal use `make sanity` (overfit-1-batch);
+    for representative results use the pipeline-specific make targets.
     """
     deterministic = False
     if config_path is not None:

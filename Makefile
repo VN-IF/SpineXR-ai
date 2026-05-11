@@ -1,4 +1,5 @@
-.PHONY: setup venv lint test data train preflight sanity eval deploy clean clean-venv reset help \
+.PHONY: setup venv lint test data preflight sanity eval deploy clean clean-venv reset help \
+       train train-list train-baseline train-yolo11s-p2 train-rt-detr \
        docker-build docker-train docker-api docker-test
 
 VENV_DIR = .venv
@@ -64,11 +65,71 @@ validate: ## Validate processed dataset
 data: organize verify convert labels split validate ## Run full data pipeline
 
 # =============================================================================
-# Training & Deploy
+# Training — three pipelines on the IDENTICAL train/val split (seed=42,
+# study-level stratified — set in src/spinexr/constants.py:RANDOM_SEED).
+# Sparse R-CNN is the published baseline (MICCAI 2021, mAP@0.5 = 33.15%);
+# YOLO11s+P2 and RT-DETR-l are challengers reported as Δ vs that baseline.
 # =============================================================================
 
-train: ## Train YOLOv8 model
-	$(PYTHON) scripts/train.py
+train-list: ## List the three training pipelines and how to invoke each
+	@echo ""
+	@echo "Training pipelines (identical data split, seed=42):"
+	@echo ""
+	@echo "  make train-baseline      — Sparse R-CNN  (BASELINE, MICCAI 2021 33.15%)"
+	@echo "  make train-yolo11s-p2    — YOLO11s + P2  (challenger: small-object head)"
+	@echo "  make train-rt-detr       — RT-DETR-l     (challenger: global attention)"
+	@echo ""
+	@echo "Each target prints config path, output dir, git commit, and date"
+	@echo "to its own banner so runs/<name>/ is unambiguously attributable."
+	@echo ""
+
+train: ## (removed) Pick a specific pipeline — see `make train-list`
+	@echo ""
+	@echo "❌ 'make train' is intentionally removed. Pick a specific pipeline:"
+	@echo ""
+	@echo "  make train-baseline      — Sparse R-CNN  (BASELINE)"
+	@echo "  make train-yolo11s-p2    — YOLO11s + P2  (challenger)"
+	@echo "  make train-rt-detr       — RT-DETR-l     (challenger)"
+	@echo ""
+	@echo "Or:  make train-list"
+	@exit 1
+
+# --- Banner: prints which pipeline is about to run, with audit metadata.
+# $(1) = pipeline label, $(2) = config path, $(3) = output dir
+# Each line is its own shell so we use @ on every one. $$(...) escapes Make.
+define _print_banner
+	@echo ""
+	@echo "═══════════════════════════════════════════════════════════════════════"
+	@echo "  Pipeline: $(1)"
+	@echo "  Config:   $(2)"
+	@echo "  Output:   $(3)"
+	@echo "  Commit:   $$(git rev-parse --short HEAD 2>/dev/null || echo untracked)"
+	@echo "  Date:     $$(date -Iseconds 2>/dev/null || date)"
+	@echo "  Split:    data/splits/{train,val,test}.txt  (seed=42, study-level)"
+	@echo "═══════════════════════════════════════════════════════════════════════"
+	@echo ""
+endef
+
+train-baseline: ## Train Sparse R-CNN baseline (MICCAI 2021, mAP@0.5=33.15%) — requires MMDetection
+	$(call _print_banner,Sparse R-CNN (BASELINE — MICCAI 2021),configs/train_sparse_rcnn.yaml,runs/spinexr_sparse_rcnn/)
+	@$(PYTHON) -c "import mmdet" 2>/dev/null || { \
+	    echo "❌ Sparse R-CNN requires MMDetection. Install:  pip install mmdet>=3.3.0"; \
+	    echo "   Then integrate the mmdet runner — see configs/train_sparse_rcnn.yaml header."; \
+	    exit 1; \
+	}
+	@echo "❌ MMDetection runner not yet wired into scripts/train.py (the YOLO/RTDETR"
+	@echo "   dispatcher in src/spinexr/training/train.py:_select_model_class needs"
+	@echo "   a third branch for framework: mmdet). Until then, the config is the"
+	@echo "   specification — not runnable. See configs/train_sparse_rcnn.yaml."
+	@exit 1
+
+train-yolo11s-p2: ## Train YOLO11s + P2 head challenger (small-object optimized)
+	$(call _print_banner,YOLO11s + P2 head (CHALLENGER),configs/train_yolo11s_p2.yaml,runs/spinexr_yolo11s_p2/)
+	$(PYTHON) scripts/train.py --config configs/train_yolo11s_p2.yaml
+
+train-rt-detr: ## Train RT-DETR-l challenger (transformer, global attention)
+	$(call _print_banner,RT-DETR-l (CHALLENGER),configs/train_rt_detr.yaml,runs/spinexr_rt_detr_l/)
+	$(PYTHON) scripts/train.py --config configs/train_rt_detr.yaml
 
 preflight: ## Automated config + GPU smoke checks (CPU tests always run, GPU tests auto-skip)
 	$(PYTHON) -m pytest tests/test_pipeline_preflight.py -v
@@ -76,8 +137,8 @@ preflight: ## Automated config + GPU smoke checks (CPU tests always run, GPU tes
 sanity: ## Overfit-1-batch sanity test (run BEFORE every multi-hour training)
 	$(PYTHON) scripts/sanity_overfit.py
 
-eval: ## Evaluate trained model on val (override SPLIT=test for the official test set)
-	$(PYTHON) scripts/evaluate.py --split $(or $(SPLIT),val)
+eval: ## Evaluate trained weights on val (override SPLIT=test, WEIGHTS=path/to/best.pt)
+	$(PYTHON) scripts/evaluate.py --split $(or $(SPLIT),val) $(if $(WEIGHTS),--weights $(WEIGHTS))
 
 deploy: ## Deploy to Modal.com
 	$(PYTHON) scripts/deploy.py

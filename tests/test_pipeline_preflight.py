@@ -1,25 +1,18 @@
-"""Automated pre-flight & smoke tests for the training pipeline.
+"""Automated pre-flight & smoke tests for the training pipelines.
 
-Run before every multi-hour training to catch issues that no amount of
-hyperparameter tuning can fix.
+Runs the CPU-only safety/schema tests against EVERY Ultralytics-compatible
+pipeline (configs/train_yolo11s_p2.yaml, configs/train_rt_detr.yaml). The
+Sparse R-CNN baseline is excluded because it lives outside Ultralytics
+(MMDetection) and has its own schema; it must be smoke-tested by mmdet's
+own tooling once the runner is wired in.
+
+GPU-only smoke tests run once on a representative Ultralytics config
+(YOLO11s+P2) — RT-DETR-l is heavier and would OOM on 8GB at the same
+batch/imgsz, which is the wrong failure mode to test on every commit.
 
 Usage:
-    # All tests; GPU-only ones auto-skip on a CPU-only box.
     pytest tests/test_pipeline_preflight.py -v
-
-    # Just the fast config-validation tests (no model load, no CUDA).
     pytest tests/test_pipeline_preflight.py -v -k "not gpu"
-
-What is and isn't covered
--------------------------
-- Covered (CPU-only): schema alignment, anatomical-safety guarantees,
-  early-stop ↔ mosaic-off interaction, no-op keys absent, dataset
-  resolution, per-class metric callback robustness.
-- Covered (GPU-only): freeze:10 actually applied, VRAM fits batch=8 +
-  imgsz=1024 + AMP, full pipeline writes per-class AP50 to JSONL.
-- NOT covered: W&B resume continuity (needs login + network — see
-  docs/smoke_test.md "Smoke test 5"), and the canonical overfit-1-batch
-  check (use `make sanity`).
 """
 
 from __future__ import annotations
@@ -33,8 +26,19 @@ import pytest
 import torch
 import yaml
 
-CONFIG_PATH = Path(__file__).parent.parent / "configs" / "train.yaml"
-DATA_YAML_PATH = Path(__file__).parent.parent / "configs" / "data.yaml"
+CONFIGS_DIR = Path(__file__).parent.parent / "configs"
+DATA_YAML_PATH = CONFIGS_DIR / "data.yaml"
+
+# Every Ultralytics-compatible pipeline config goes through the schema
+# and anatomical-safety tests. New pipelines added to this list are
+# automatically validated.
+ULTRALYTICS_CONFIGS = [
+    CONFIGS_DIR / "train_yolo11s_p2.yaml",
+    CONFIGS_DIR / "train_rt_detr.yaml",
+]
+
+# Reserved for the GPU smoke run — kept small enough for an 8GB card.
+GPU_SMOKE_CONFIG = CONFIGS_DIR / "train_yolo11s_p2.yaml"
 
 requires_cuda = pytest.mark.skipif(
     not torch.cuda.is_available(),
@@ -42,15 +46,16 @@ requires_cuda = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def cfg() -> dict:
-    """Load train.yaml once per module."""
-    with open(CONFIG_PATH) as f:
+@pytest.fixture(scope="module", params=ULTRALYTICS_CONFIGS, ids=lambda p: p.stem)
+def cfg(request) -> dict:
+    """Load each Ultralytics pipeline config in turn (parametrised)."""
+    with open(request.param) as f:
         return yaml.safe_load(f)
 
 
 # =========================================================================
 # CPU-only — config validation. Run these on every commit.
+# Each test class runs once per Ultralytics config (parametrised via cfg).
 # =========================================================================
 
 
@@ -84,7 +89,9 @@ class TestNoOpKeysAbsent:
 
 
 class TestAnatomicalSafety:
-    """Augmentations that can destroy medical signal must be disabled."""
+    """Augmentations that can destroy medical signal must be disabled
+    across EVERY pipeline — same medical constraints apply regardless of
+    architecture."""
 
     def test_flipud_disabled(self, cfg):
         # Spine has fixed up/down semantics; flipping vertically swaps
@@ -103,10 +110,13 @@ class TestAnatomicalSafety:
 
 
 class TestEarlyStopMosaicSafety:
-    """patience must be > close_mosaic so early stop never fires entirely
-    inside the mosaic-on phase (mosaic distribution differs from val)."""
+    """patience must be > close_mosaic ONLY when mosaic is actually enabled.
+    With mosaic: 0.0 (all three SpineXR pipelines), close_mosaic is moot —
+    early stop never fires inside a phase that doesn't exist."""
 
     def test_patience_greater_than_close_mosaic(self, cfg):
+        if cfg.get("mosaic", 0.0) == 0.0:
+            pytest.skip("mosaic disabled — close_mosaic threshold is moot")
         patience = cfg.get("patience", 0)
         close_mosaic = cfg.get("close_mosaic", 0)
         assert patience > close_mosaic, (
@@ -117,7 +127,8 @@ class TestEarlyStopMosaicSafety:
 
 
 class TestStrideCompatibility:
-    """imgsz must be divisible by 32 (largest stride in YOLO11)."""
+    """imgsz must be divisible by 32 (largest stride in YOLO11; RT-DETR also
+    uses stride-32 P5 features)."""
 
     def test_imgsz_divisible_by_32(self, cfg):
         imgsz = cfg["imgsz"]
@@ -125,14 +136,15 @@ class TestStrideCompatibility:
 
 
 class TestFreezeContract:
-    """If freeze: 10 is intended, ensure the config still says so. Drift
-    here silently disables the freeze fix without raising any error."""
+    """Both YOLO11s+P2 and RT-DETR-l rely on freeze=10 (backbone+early-neck
+    frozen) to protect COCO BatchNorm stats from batch=8 / batch=4 noise on
+    rare-class-empty batches. Drift here silently disables the freeze fix."""
 
     def test_freeze_value_set_to_10(self, cfg):
         assert cfg.get("freeze") == 10, (
             f"freeze={cfg.get('freeze')!r}; expected 10. "
             "Backbone+early-neck freeze protects COCO BatchNorm stats from "
-            "batch=8 noise on rare-class-empty batches."
+            "small-batch noise on rare-class-empty batches."
         )
 
 
@@ -159,7 +171,7 @@ class TestDatasetResolution:
 class TestPerClassMetricsCallback:
     """Per-class AP50 in train_metrics.jsonl is the only way we'll catch
     rare-class collapse during training (global mAP is dominated by the
-    head class on a 46×-imbalanced dataset)."""
+    head class on a 47×-imbalanced dataset)."""
 
     def test_extracts_per_class_keys_from_validator(self):
         from spinexr.training.train import _per_class_metrics
@@ -189,13 +201,45 @@ class TestPerClassMetricsCallback:
         assert _per_class_metrics(trainer) == {}
 
 
+class TestModelClassDispatch:
+    """RT-DETR vs YOLO dispatcher in src/spinexr/training/train.py must
+    pick the right class based on model name prefix. A drift here silently
+    routes rtdetr-l.pt through ultralytics.YOLO (which loads it as a
+    YOLO checkpoint and corrupts the head)."""
+
+    def test_yolo_names_route_to_yolo(self):
+        from ultralytics import YOLO
+
+        from spinexr.training.train import _select_model_class
+
+        assert _select_model_class("yolo11s.pt") is YOLO
+        assert _select_model_class("configs/yolo11s-p2.yaml") is YOLO
+
+    def test_rtdetr_names_route_to_rtdetr(self):
+        from ultralytics import RTDETR
+
+        from spinexr.training.train import _select_model_class
+
+        assert _select_model_class("rtdetr-l.pt") is RTDETR
+        assert _select_model_class("RTDETR-x.pt") is RTDETR
+
+
 # =========================================================================
 # GPU-only — slow smoke tests. Auto-skip on a CPU-only box.
+# Runs ONCE on YOLO11s+P2 (representative Ultralytics config; small enough
+# for 8GB VRAM). RT-DETR-l smoke is run manually when bringing it up.
 # =========================================================================
 
 
 @pytest.fixture(scope="module")
-def gpu_smoke_run(tmp_path_factory, cfg):
+def gpu_smoke_cfg() -> dict:
+    """Load the single config used for GPU smoke (NOT parametrised)."""
+    with open(GPU_SMOKE_CONFIG) as f:
+        return yaml.safe_load(f)
+
+
+@pytest.fixture(scope="module")
+def gpu_smoke_run(tmp_path_factory, gpu_smoke_cfg):
     """Run a tiny end-to-end training once and reuse the artifacts.
 
     fraction=0.005, epochs=1, imgsz=640 — should finish in < 2 minutes
@@ -204,11 +248,13 @@ def gpu_smoke_run(tmp_path_factory, cfg):
     if not torch.cuda.is_available():
         pytest.skip("needs CUDA")
 
-    from ultralytics import YOLO
+    from spinexr.training.train import _select_model_class
 
     out_dir = tmp_path_factory.mktemp("preflight_run")
     overrides = {
-        k: v for k, v in cfg.items() if k not in {"wandb_project", "wandb_entity", "deterministic"}
+        k: v
+        for k, v in gpu_smoke_cfg.items()
+        if k not in {"wandb_project", "wandb_entity", "deterministic"}
     }
     overrides.update(
         epochs=1,
@@ -231,7 +277,7 @@ def gpu_smoke_run(tmp_path_factory, cfg):
 
     os.environ["WANDB_MODE"] = "disabled"
 
-    model = YOLO(model_name)
+    model = _select_model_class(model_name)(model_name)
     # Register the metrics callback so we can verify the JSONL output.
     from spinexr.training.train import _make_metrics_log_callback
 
@@ -243,13 +289,12 @@ def gpu_smoke_run(tmp_path_factory, cfg):
 
 
 @pytest.fixture(scope="module")
-def worst_case_vram_run(tmp_path_factory, cfg):
+def worst_case_vram_run(tmp_path_factory, gpu_smoke_cfg):
     """Run 1 epoch at WORST-CASE production resolution to verify 8GB headroom.
 
     multi_scale=true in production randomly samples scale ∈ [0.5, 1.5] × imgsz
     per batch — peak VRAM is hit at the upper bound (imgsz=1536). Here we
-    force imgsz=1536 multi_scale=false so peak is deterministic, not a
-    function of how many random batches happened to land near 1.5×.
+    force imgsz=1536 multi_scale=false so peak is deterministic.
 
     Threshold: < 7000 MB on an 8192 MB card leaves ~1 GB for display +
     driver + activation growth in late epochs.
@@ -257,11 +302,13 @@ def worst_case_vram_run(tmp_path_factory, cfg):
     if not torch.cuda.is_available():
         pytest.skip("needs CUDA")
 
-    from ultralytics import YOLO
+    from spinexr.training.train import _select_model_class
 
     out_dir = tmp_path_factory.mktemp("preflight_vram")
     overrides = {
-        k: v for k, v in cfg.items() if k not in {"wandb_project", "wandb_entity", "deterministic"}
+        k: v
+        for k, v in gpu_smoke_cfg.items()
+        if k not in {"wandb_project", "wandb_entity", "deterministic"}
     }
     overrides.update(
         epochs=1,
@@ -286,7 +333,7 @@ def worst_case_vram_run(tmp_path_factory, cfg):
     os.environ["WANDB_MODE"] = "disabled"
     torch.cuda.reset_peak_memory_stats()
 
-    YOLO(model_name).train(data=data, **overrides)
+    _select_model_class(model_name)(model_name).train(data=data, **overrides)
     return {"peak_mb": torch.cuda.max_memory_allocated() / 1e6}
 
 
