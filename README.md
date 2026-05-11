@@ -115,34 +115,31 @@ data/
 
 ## 4. Training
 
-### Local (requires GPU)
+Three pipelines are benchmarked on the **identical** train/val split
+(seed=42, study-level stratified — see [src/spinexr/constants.py](src/spinexr/constants.py) `RANDOM_SEED`). Sparse R-CNN is the published baseline; the others are reported as Δ-mAP@0.5 versus it.
+
+| Pipeline | Role | Config | Make target |
+|---|---|---|---|
+| **Sparse R-CNN** | Baseline (MICCAI 2021, 33.15% mAP@0.5) | [configs/train_sparse_rcnn.yaml](configs/train_sparse_rcnn.yaml) | `make train-baseline` |
+| **YOLO11s + P2** | Challenger — small-object head | [configs/train_yolo11s_p2.yaml](configs/train_yolo11s_p2.yaml) | `make train-yolo11s-p2` |
+| **RT-DETR-l** | Challenger — global attention | [configs/train_rt_detr.yaml](configs/train_rt_detr.yaml) | `make train-rt-detr` |
 
 ```bash
-make train
+make train-list                  # list pipelines + how to invoke each
+make train-yolo11s-p2            # Ultralytics, ready to run
+make train-rt-detr               # Ultralytics, ready to run
+make train-baseline              # requires MMDetection (see config header)
 ```
 
-This runs `scripts/train.py` which uses `configs/train.yaml` and `configs/data.yaml`.
+Every target prints a banner with config path, output dir, git commit and date — so each `runs/<name>/` is unambiguously attributable to one pipeline + one commit.
 
-Key hyperparameters (edit `configs/train.yaml`):
-
-| Parameter | Value | Reason |
-|-----------|-------|--------|
-| `model` | yolov8m.pt | Medium — good accuracy/speed tradeoff |
-| `imgsz` | 1024 | High resolution needed for spine details |
-| `epochs` | 150 | With early stopping (`patience: 30`) |
-| `flipud` | 0.0 | Never flip vertically — spine has up/down semantics |
-| `mosaic` | 0.0 | Disabled — destroys anatomical context |
-| `fl_gamma` | 1.5 | Focal loss for 46.9x class imbalance |
-
-Model weights are saved to `runs/spinexr/weights/best.pt`.
-
-### Prototype run (500-image subset)
+### Toolchain smoke (500-image subset, ~5 min)
 
 ```bash
-python scripts/train.py --prototype
+python scripts/train.py --prototype --config configs/train_yolo11s_p2.yaml
 ```
 
-Useful for validating the pipeline before full training.
+Verifies the Ultralytics + dataset + W&B + callback wiring works end-to-end. NOT representative of any benchmarked pipeline — use `make sanity` (overfit-1-batch) for the correctness signal before a multi-hour run.
 
 ### Docker (GPU required)
 
