@@ -118,4 +118,4 @@ Khi `make preflight` hoặc `make sanity` fail, attach:
 - `python -c "import ultralytics; print(ultralytics.__version__)"`
 - `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`
 - Output đầy đủ của make command (`make preflight 2>&1 | tee preflight.log`)
-- Commit hash của `train.yaml` (`git log -1 --format=%H -- configs/train.yaml`)
+- Commit hash của pipeline config bạn đang chạy (`git log -1 --format=%H -- configs/train_yolo11s_p2.yaml`, hoặc thay bằng file pipeline tương ứng — `train_rt_detr.yaml` / `train_sparse_rcnn.yaml`)

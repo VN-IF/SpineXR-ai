@@ -10,7 +10,11 @@ Detailed explanation of configuration files in the SpineXR AI service.
 |---|---|---|
 | `pyproject.toml` | Project metadata + dependencies + tool config | When adding/removing packages or changing tool settings |
 | `configs/data.yaml` | Ultralytics YOLO dataset config | When changing data structure or number of classes |
-| `configs/train.yaml` | Training hyperparameters | When tuning the model |
+| `configs/classes.yaml` | Class id ↔ label mapping (single source of truth) | When the class taxonomy changes |
+| `configs/train_sparse_rcnn.yaml` | **Baseline** — Sparse R-CNN (MICCAI 2021, 33.15%) | When tuning the published-baseline reproduction |
+| `configs/train_yolo11s_p2.yaml` | Challenger — YOLO11s + P2 head | When tuning the small-object challenger |
+| `configs/train_rt_detr.yaml` | Challenger — RT-DETR-l | When tuning the transformer challenger |
+| `configs/yolo11s-p2.yaml` | YOLO11+P2 model architecture (used by the YOLO11s+P2 train config) | When changing the P2 detection head structure |
 | `configs/inference.yaml` | Runtime config for API/deploy | When changing confidence threshold, device |
 | `.env` | Secrets + per-environment values | On each machine/environment |
 | `.env.example` | Template for `.env` (committed to git) | When adding a new env var |
@@ -248,34 +252,31 @@ names:
 
 This is the **required** format for Ultralytics. YOLO reads this file to find the dataset and its classes.
 
-### 4.2 `train.yaml` — Training hyperparameters
+### 4.2 `train_*.yaml` — Pipeline training configs
 
-Three main groups:
+There is no single `train.yaml` — each of the three benchmarked pipelines has its own file. All three share the **same data split** (seed=42 hardcoded in `src/spinexr/constants.py`); they differ in architecture, optimizer, and a few augmentation knobs.
 
-**Model & schedule:**
+**Common (anatomy-driven, identical across pipelines):**
 ```yaml
-model: yolov8m.pt
 imgsz: 1024              # X-rays need high resolution
-epochs: 150
-patience: 30             # early stopping
-batch: 16
-optimizer: AdamW
-lr0: 0.001
+hsv_h: 0.0; hsv_s: 0.0   # grayscale — no colour signal
+flipud: 0.0              # no vertical flip — spine has top/bottom anatomy
+fliplr: 0.5              # horizontal flip OK (bilateral symmetry)
+mosaic: 0.0; mixup: 0.0  # both off — destroy vertical anatomical axis
+erasing: 0.0             # could wipe rare-class lesions
 ```
 
-**Augmentation (conservative for medical imaging):**
-```yaml
-hsv_h: 0.0               # X-rays are grayscale, no color shift
-flipud: 0.0              # NO vertical flip — spine has a top/bottom orientation
-fliplr: 0.5              # horizontal flip OK
-mosaic: 0.0              # NOT used — breaks anatomical structure
-degrees: 5.0             # slight rotation ±5°
-```
-
-**Loss tuning:**
-```yaml
-fl_gamma: 1.5            # Focal loss — handles 46.9x class imbalance
-```
+**Per-pipeline differences:**
+| Knob | Baseline (Sparse R-CNN) | YOLO11s+P2 | RT-DETR-l |
+|---|---|---|---|
+| `model` | SparseRCNN-ResNet50 (mmdet) | `configs/yolo11s-p2.yaml` | `rtdetr-l.pt` |
+| `batch` | 4 (+grad-accum 4 → eff 16) | 8 | 4 |
+| `epochs` | 36 (3× schedule) | 120 | 100 |
+| `optimizer` | AdamW | AdamW | AdamW |
+| `lr0` | 2.5e-5 | 3e-4 | 1e-4 |
+| `freeze` | backbone lr_mult 0.1 | 10 (layers 0..9) | 10 (stage 1) |
+| `loss/cls` | FocalLoss γ=2 α=0.25 | YOLO BCE (global cls=1.0) | DETR hardcoded Focal |
+| `framework` | MMDetection | Ultralytics YOLO | Ultralytics RTDETR |
 
 ### 4.3 `inference.yaml` — Runtime config
 

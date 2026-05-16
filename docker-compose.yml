@@ -24,7 +24,11 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
-    command: python scripts/train.py --prototype
+    # Toolchain smoke (50 epochs, 500-image subset) — verifies wiring only.
+    # For a real run, override command with one of the make targets:
+    #   docker compose run --rm train make train-yolo11s-p2
+    #   docker compose run --rm train make train-rt-detr
+    command: python scripts/train.py --prototype --config configs/train_yolo11s_p2.yaml
 
   # Inference API
   api:

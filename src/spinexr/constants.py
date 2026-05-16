@@ -15,6 +15,7 @@ PROCESSED_DIR = DATA_DIR / "processed"
 RUNS_DIR = PROJECT_ROOT / "runs"
 CONFIGS_DIR = PROJECT_ROOT / "configs"
 
+
 # ---------------------------------------------------------------------------
 # VinDr-SpineXR class mapping — loaded from configs/classes.yaml so the
 # YAML file stays the single source of truth. "No finding" is not a class
@@ -57,19 +58,15 @@ JPEG_QUALITY: int = 95
 # ---------------------------------------------------------------------------
 VAL_FRACTION: float = 0.2
 
-
-def _load_seed_from_train_config() -> int:
-    """Read seed from configs/train.yaml so RANDOM_SEED stays in sync with training."""
-    train_config = CONFIGS_DIR / "train.yaml"
-    if train_config.exists():
-        with open(train_config) as f:
-            config = yaml.safe_load(f) or {}
-        if "seed" in config:
-            return int(config["seed"])
-    return 42  # fallback when config is missing or has no seed key
-
-
-RANDOM_SEED: int = _load_seed_from_train_config()
+# Project-invariant data-split seed. Hardcoded (not read from any pipeline
+# config) so that all three training pipelines — Sparse R-CNN (baseline),
+# YOLO11s+P2, RT-DETR-l — operate on the IDENTICAL train/val partition.
+# Changing this number reshuffles the split and invalidates cross-pipeline
+# comparisons; do not vary it across experiments.
+#
+# Training-time RNG (model init, augmentation, dataloader shuffle) is set
+# separately by each pipeline's own `seed:` key in configs/train_*.yaml.
+RANDOM_SEED: int = 42
 
 # ---------------------------------------------------------------------------
 # Week 1 prototyping

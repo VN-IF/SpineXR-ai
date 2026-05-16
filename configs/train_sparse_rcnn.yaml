@@ -1,0 +1,161 @@
+# PIPELINE: BASELINE — Sparse R-CNN  (run via `make train-baseline`)
+#
+# Role in the comparison:
+#   This is the published reference baseline. Cao et al., "VinDr-SpineXR: A
+#   deep learning framework for spinal lesions detection and classification
+#   from radiographs," MICCAI 2021 — Sparse R-CNN ResNet-50, mAP@0.5 = 33.15%.
+#   Every other pipeline in this repo (YOLO11s+P2, RT-DETR-l) is positioned
+#   as a CHALLENGER and must report Δ-mAP against this baseline measured
+#   on the IDENTICAL train/val partition (study-level stratified, seed=42
+#   project-invariant — see src/spinexr/constants.py:RANDOM_SEED).
+#
+# Target: reproduce 33.15% mAP@0.5 within ±1 pp. If we can't reproduce it,
+# the challenger numbers don't get to claim "beats baseline" — fix the
+# repro first.
+#
+# IMPORTANT — framework mismatch:
+# Sparse R-CNN is not in Ultralytics. To actually run this config you
+# need MMDetection (recommended: mmdet >= 3.3.0). The current
+# scripts/train.py dispatches to ultralytics.YOLO and will NOT pick up
+# this file. Two integration options:
+#   (a) Run mmdet's tools/train.py directly with a translated .py config
+#       (see "MMDetection equivalent" comments below for the translation).
+#   (b) Add an mmdet branch in src/spinexr/training/train.py that
+#       dispatches on `framework: mmdet` and calls mmdet.apis.train_detector.
+# Either way, dataset format must be COCO JSON (mmdet doesn't read YOLO
+# .txt labels). Use a one-off scripts/yolo2coco.py converter that reads
+# data/splits/{train,val}.txt and emits coco_train.json / coco_val.json
+# pointing at the same images (no pixel copies).
+#
+# This YAML captures the hyperparameters in a framework-neutral form so
+# the translation is mechanical.
+
+framework: mmdet # signals scripts/train.py to dispatch to MMDetection (TODO).
+
+# ============================================================
+# Model
+# ============================================================
+model:
+    arch: SparseRCNN
+    backbone: ResNet50 # MICCAI 2021 baseline used ResNet-50 FPN.
+    fpn:
+        in_channels: [256, 512, 1024, 2048]
+        out_channels: 256
+        num_outs: 4
+    num_proposals: 300 # learned proposals — paper default; do NOT lower for
+        # SpineXR. 7 classes × up to ~5 bbox/image needs headroom.
+    num_stages: 6 # iterative refinement stages — paper default.
+    num_classes: 7 # match configs/data.yaml `nc`.
+
+# ============================================================
+# Loss — Focal Loss for the classification branch.
+# ============================================================
+# Why Focal: dataset is 47× imbalanced (Osteophytes 12,556 vs Vertebral
+# collapse 268). With vanilla CE, the head class dominates the gradient
+# and the rare-class signal gets averaged out. Focal Loss with γ=2
+# down-weights easy/abundant examples by (1-p)^γ, letting rare-class
+# losses contribute proportionally more.
+loss:
+    cls:
+        type: FocalLoss
+        use_sigmoid: true
+        gamma: 2.0
+        alpha: 0.25
+        loss_weight: 2.0
+    bbox:
+        type: L1Loss
+        loss_weight: 5.0
+    iou:
+        type: GIoULoss
+        loss_weight: 2.0
+
+# ============================================================
+# Optimizer
+# ============================================================
+optimizer:
+    type: AdamW
+    lr: 0.000025 # 2.5e-5 — paper default for Sparse R-CNN on COCO.
+        # Lower than YOLO LR because the learned-proposal updates
+        # are unstable with high LR.
+    weight_decay: 0.0001
+    paramwise_cfg:
+        # Backbone (pretrained ResNet-50) trains slower than the
+        # set-prediction head — standard split.
+        backbone:
+            lr_mult: 0.1
+            decay_mult: 1.0
+
+lr_scheduler:
+    type: MultiStepLR
+    milestones: [27, 33] # decay at 75% and 92% of total epochs (paper schedule).
+    gamma: 0.1
+warmup:
+    type: linear
+    iters: 1000
+    ratio: 0.001
+
+# ============================================================
+# Training schedule
+# ============================================================
+epochs: 36 # paper "3× schedule" — Sparse R-CNN benefits from longer
+    # training than YOLO (slow set-prediction convergence).
+batch_size: 4 # per GPU. Sparse R-CNN is heavier than YOLO11s; on the
+    # same RTX 4060 8GB you may need to drop to 2 with AMP.
+gradient_accumulation: 4 # effective batch = 16 (close to paper's 16 on 8×V100).
+imgsz: [1024, 1024]
+amp: true
+
+# ============================================================
+# Augmentation — match Pipeline 1 (YOLO11s+P2) augmentation policy
+# so cross-pipeline comparison is on architecture, not augmentation.
+# ============================================================
+augmentation:
+    hflip_prob: 0.5
+    rotate_degrees: 8.0
+    translate: 0.15
+    scale_range: [0.6, 1.4]
+    brightness: 0.2
+    # No mosaic, mixup, hsv, vflip — same as spec C.
+
+# ============================================================
+# Data — study-level split (Pipeline A, shared).
+# ============================================================
+data:
+    train_ann: data/splits/coco_train.json # produced by yolo2coco.py (TODO).
+    val_ann: data/splits/coco_val.json
+    img_root: data/processed/images
+    num_workers: 4
+
+# ============================================================
+# Validation — match Ultralytics val protocol for direct comparison
+# with the MICCAI 2021 published number (33.15% mAP@0.5).
+# ============================================================
+validation:
+    conf_threshold: 0.001 # spec C: matches ultralytics val default.
+    iou_threshold: 0.6 # spec C: matches ultralytics val default.
+    augment: true # TTA — spec C: matches ultralytics val(augment=True).
+    metric: mAP # COCO-style AP@0.5 and AP@0.5:0.95.
+
+# ============================================================
+# I/O
+# ============================================================
+project: runs
+name: spinexr_sparse_rcnn
+seed: 42
+
+wandb_project: spinexr
+wandb_entity: ""
+
+# ============================================================
+# MMDetection equivalent — when translating to a mmdet .py config:
+#   - model.type = 'SparseRCNN'
+#   - model.rpn_head.type = 'EmbeddingRPNHead'
+#   - model.roi_head.type = 'SparseRoIHead'
+#   - model.roi_head.bbox_head[*].loss_cls = dict(
+#         type='FocalLoss', use_sigmoid=True, gamma=2.0, alpha=0.25,
+#         loss_weight=2.0)
+#   - data.train.pipeline = [LoadImageFromFile, LoadAnnotations,
+#         Resize(scale=(1024,1024), keep_ratio=True), RandomFlip(0.5),
+#         PackDetInputs]
+#   - train_cfg = dict(type='EpochBasedTrainLoop', max_epochs=36, val_interval=1)
+# ============================================================
