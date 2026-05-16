@@ -13,7 +13,7 @@ import typer
 
 app = typer.Typer()
 
-MODAL_APP_PATH = "src/spinexr/deploy/modal_app.py"
+MODAL_APP_PATH = "src/modal_app/app.py"
 
 
 @app.command()

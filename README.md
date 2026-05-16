@@ -199,7 +199,7 @@ Or set `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` in `.env`.
 After training, upload `best.pt` to Modal's persistent storage:
 
 ```bash
-modal run src/spinexr/deploy/modal_app.py \
+modal run src/modal_app/app.py \
   --local-path runs/spinexr/weights/best.pt
 ```
 
@@ -208,13 +208,13 @@ modal run src/spinexr/deploy/modal_app.py \
 ```bash
 make deploy
 # or
-modal deploy src/spinexr/deploy/modal_app.py
+modal deploy src/modal_app/app.py
 ```
 
 ### Dev mode (hot reload)
 
 ```bash
-modal serve src/spinexr/deploy/modal_app.py
+modal serve src/modal_app/app.py
 ```
 
 Modal will print the public URL of the deployed API.
@@ -236,9 +236,9 @@ SpineXR-ai/
 ├── src/spinexr/       # Core Python package
 │   ├── data/          # DICOM conversion, annotation parsing, splitting
 │   ├── training/      # Training and evaluation
-│   ├── inference/     # FastAPI app and predictor
-│   ├── retrieval/     # Pinecone embeddings and search
-│   └── deploy/        # Modal.com serverless deployment
+│   ├── inference/     # FastAPI app and predictor (local)
+│   └── retrieval/     # Pinecone embeddings and search
+├── src/modal_app/     # Modal.com serverless GPU inference endpoint
 ├── scripts/           # CLI entry points (called by Makefile)
 ├── notebooks/         # EDA and analysis
 ├── tests/             # pytest
