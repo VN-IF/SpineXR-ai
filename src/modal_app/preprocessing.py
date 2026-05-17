@@ -118,10 +118,21 @@ def apply_clahe(
     return clahe.apply(image)
 
 
-def preprocess_for_yolo(image_bytes: bytes, is_dicom: bool) -> np.ndarray:
-    """End-to-end preprocessing matching AI-03's `convert_single_dicom` order."""
+def preprocess_for_yolo(
+    image_bytes: bytes, is_dicom: bool
+) -> tuple[np.ndarray, int, int]:
+    """End-to-end preprocessing matching AI-03's `convert_single_dicom` order.
+
+    Returns:
+        (processed_array, original_height, original_width).
+
+    Original dimensions are captured BEFORE resize so the postprocess step
+    can rescale YOLO bboxes (which live in the resized coordinate space)
+    back to the user's original upload coordinates.
+    """
     decoder = dicom_bytes_to_array if is_dicom else image_bytes_to_array
     arr = decoder(image_bytes)
+    orig_h, orig_w = arr.shape[:2]
     arr = resize_longest_side(arr, target_size=IMAGE_SIZE)
     arr = apply_clahe(arr, clip_limit=CLAHE_CLIP_LIMIT, tile_grid=CLAHE_TILE_GRID)
-    return arr
+    return arr, orig_h, orig_w

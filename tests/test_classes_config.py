@@ -7,7 +7,14 @@ a silent multi-file drift hazard.
 
 import yaml
 
-from spinexr.constants import CLASS_NAMES, CLASS_NAMES_VN, CONFIGS_DIR, LESION_CLASSES, NUM_CLASSES
+from spinexr.constants import (
+    CLASS_NAMES,
+    CLASS_NAMES_FR,
+    CLASS_NAMES_VN,
+    CONFIGS_DIR,
+    LESION_CLASSES,
+    NUM_CLASSES,
+)
 
 
 def _load_classes_yaml() -> list[dict]:
@@ -25,10 +32,11 @@ class TestClassesYamlSchema:
         entries = _load_classes_yaml()
         assert [c["id"] for c in entries] == list(range(len(entries)))
 
-    def test_every_class_has_en_and_vn(self):
+    def test_every_class_has_en_vn_fr(self):
         for c in _load_classes_yaml():
             assert c.get("en"), f"class {c['id']} missing 'en'"
             assert c.get("vn"), f"class {c['id']} missing 'vn'"
+            assert c.get("fr"), f"class {c['id']} missing 'fr'"
 
 
 class TestClassesYamlVsDataYaml:
@@ -60,6 +68,10 @@ class TestClassesYamlVsConstants:
     def test_class_names_vn_matches(self):
         entries = _load_classes_yaml()
         assert CLASS_NAMES_VN == [c["vn"] for c in entries]
+
+    def test_class_names_fr_matches(self):
+        entries = _load_classes_yaml()
+        assert CLASS_NAMES_FR == [c["fr"] for c in entries]
 
     def test_num_classes_matches(self):
         assert NUM_CLASSES == len(_load_classes_yaml())

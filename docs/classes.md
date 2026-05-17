@@ -7,26 +7,26 @@
 | Artifact | Why it duplicates the list | How drift is caught |
 |---|---|---|
 | `configs/data.yaml` `names:` | YOLOv8 reads it directly during training | `tests/test_classes_config.py::TestClassesYamlVsDataYaml` |
-| `src/spinexr/constants.py` `LESION_CLASSES`, `CLASS_NAMES`, `CLASS_NAMES_VN` | Loaded at import-time from `classes.yaml` | `tests/test_classes_config.py::TestClassesYamlVsConstants` |
+| `src/spinexr/constants.py` `LESION_CLASSES`, `CLASS_NAMES`, `CLASS_NAMES_VN`, `CLASS_NAMES_FR` | Loaded at import-time from `classes.yaml` | `tests/test_classes_config.py::TestClassesYamlVsConstants` |
 | `data/interim/annotations_normalized_*.csv` `lesion_type` column | String values, not ids | Validated by `vindr_to_yolo` (returns "unknown lesion class" error if any row's `lesion_type` is outside the known set) |
 
 To add or rename a class: edit `classes.yaml` first, run `make test`, the consistency tests will tell you which other files to update.
 
 ## The 7 classes (current — VinDr-SpineXR v1.0.0)
 
-| id | label_en (matches dataset CSV) | label_vn |
-|---|---|---|
-| 0 | Osteophytes | Gai xương cột sống |
-| 1 | Disc space narrowing | Hẹp khoang đĩa đệm |
-| 2 | Foraminal stenosis | Hẹp lỗ liên hợp |
-| 3 | Other lesions | Tổn thương khác |
-| 4 | Spondylolysthesis | Trượt đốt sống |
-| 5 | Surgical implant | Dụng cụ phẫu thuật |
-| 6 | Vertebral collapse | Xẹp đốt sống |
+| id | label_en (matches dataset CSV) | label_vn | label_fr |
+|---|---|---|---|
+| 0 | Osteophytes | Gai xương cột sống | Ostéophytes |
+| 1 | Disc space narrowing | Hẹp khoang đĩa đệm | Pincement discal |
+| 2 | Foraminal stenosis | Hẹp lỗ liên hợp | Sténose foraminale |
+| 3 | Other lesions | Tổn thương khác | Autres lésions |
+| 4 | Spondylolysthesis | Trượt đốt sống | Spondylolisthésis |
+| 5 | Surgical implant | Dụng cụ phẫu thuật | Matériel chirurgical |
+| 6 | Vertebral collapse | Xẹp đốt sống | Tassement vertébral |
 
 "No finding" is **not** a class. Images labeled "No finding" are kept as negative samples (empty label files), which YOLOv8 uses to suppress false positives.
 
-The Vietnamese labels are best-effort radiology translations and would benefit from a native-speaker clinician review before clinical demos.
+The Vietnamese and French labels are best-effort radiology translations and would benefit from a native-speaker clinician review before clinical demos. Note that id=4 keeps the dataset's "Spondylolysthesis" misspelling in `label_en` for CSV-matching purposes; `label_vn` / `label_fr` use the correct "Spondylolisthésis" form.
 
 ## Divergence from ticket AI-04 spec
 

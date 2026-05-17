@@ -5,8 +5,11 @@
 # the speculative class list in ticket AI-04. See docs/classes.md for the
 # mismatch analysis and why we follow the dataset.
 #
-# Vietnamese labels (label_vn) are best-effort radiology translations,
-# pending review by a native-speaker clinician.
+# Vietnamese (vn) and French (fr) labels are best-effort radiology
+# translations, pending review by a native-speaker clinician. The `en`
+# field is the canonical class name and must match the labels in the
+# VinDr-SpineXR CSVs (note: id=4 keeps the dataset's "Spondylolysthesis"
+# spelling; vn/fr use the correct "Spondylolisthésis").
 #
 # When you change this file, you must also update configs/data.yaml `names:`
 # (YOLOv8 reads it directly during training). The classes.yaml <-> data.yaml
@@ -16,21 +19,28 @@ classes:
   - id: 0
     en: Osteophytes
     vn: Gai xương cột sống
+    fr: Ostéophytes
   - id: 1
     en: Disc space narrowing
     vn: Hẹp khoang đĩa đệm
+    fr: Pincement discal
   - id: 2
     en: Foraminal stenosis
     vn: Hẹp lỗ liên hợp
+    fr: Sténose foraminale
   - id: 3
     en: Other lesions
     vn: Tổn thương khác
+    fr: Autres lésions
   - id: 4
     en: Spondylolysthesis
     vn: Trượt đốt sống
+    fr: Spondylolisthésis
   - id: 5
     en: Surgical implant
     vn: Dụng cụ phẫu thuật
+    fr: Matériel chirurgical
   - id: 6
     en: Vertebral collapse
     vn: Xẹp đốt sống
+    fr: Tassement vertébral

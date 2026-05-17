@@ -173,36 +173,44 @@ class TestDicomBytesToArray:
 class TestPreprocessForYolo:
     def test_dispatches_to_dicom_decoder_when_is_dicom_true(self):
         data = _make_dicom_bytes(width=128, height=96)
-        result = preprocess_for_yolo(data, is_dicom=True)
+        arr, orig_h, orig_w = preprocess_for_yolo(data, is_dicom=True)
         # If routing was wrong (tried to decode DICOM bytes as PNG) Pillow
         # would have raised UnidentifiedImageError — reaching this assert
         # already proves the dispatch.
-        assert result.dtype == np.uint8
-        assert result.ndim == 2
+        assert arr.dtype == np.uint8
+        assert arr.ndim == 2
+        assert (orig_h, orig_w) == (96, 128)
 
     def test_dispatches_to_image_decoder_when_is_dicom_false(self):
         original = np.full((128, 96), 128, dtype=np.uint8)
         data = _make_png_bytes(original, fmt="PNG")
-        result = preprocess_for_yolo(data, is_dicom=False)
-        assert result.dtype == np.uint8
-        assert result.ndim == 2
+        arr, orig_h, orig_w = preprocess_for_yolo(data, is_dicom=False)
+        assert arr.dtype == np.uint8
+        assert arr.ndim == 2
+        assert (orig_h, orig_w) == (128, 96)
 
     def test_large_image_is_resized_to_at_most_image_size(self):
-        # 2048 → must be downsized to IMAGE_SIZE (1024) on the longest side.
+        # 2048 → must be downsized to IMAGE_SIZE (1024) on the longest side,
+        # but the returned (orig_h, orig_w) must reflect the PRE-resize size
+        # so the postprocess step can rescale bboxes correctly.
         rng = np.random.default_rng(0)
         big = rng.integers(0, 256, size=(2048, 1024), dtype=np.uint8)
         data = _make_png_bytes(big, fmt="PNG")
-        result = preprocess_for_yolo(data, is_dicom=False)
-        assert max(result.shape) == IMAGE_SIZE
+        arr, orig_h, orig_w = preprocess_for_yolo(data, is_dicom=False)
+        assert max(arr.shape) == IMAGE_SIZE
         # Aspect ratio preserved (2:1) → 1024 × 512.
-        assert result.shape == (IMAGE_SIZE, IMAGE_SIZE // 2)
+        assert arr.shape == (IMAGE_SIZE, IMAGE_SIZE // 2)
+        # Original dimensions surface unchanged.
+        assert (orig_h, orig_w) == (2048, 1024)
 
     def test_small_image_is_not_upscaled(self):
-        # Smaller than IMAGE_SIZE → resize_longest_side leaves it alone.
+        # Smaller than IMAGE_SIZE → resize_longest_side leaves it alone; the
+        # processed array matches the original dimensions.
         original = np.full((256, 256), 100, dtype=np.uint8)
         data = _make_png_bytes(original, fmt="PNG")
-        result = preprocess_for_yolo(data, is_dicom=False)
-        assert result.shape == (256, 256)
+        arr, orig_h, orig_w = preprocess_for_yolo(data, is_dicom=False)
+        assert arr.shape == (256, 256)
+        assert (orig_h, orig_w) == (256, 256)
 
     def test_dicom_extension_routing_via_real_pipeline(self):
         # End-to-end: build DICOM + PNG bytes of the same logical image,
@@ -212,8 +220,8 @@ class TestPreprocessForYolo:
         png = np.full((128, 128), 100, dtype=np.uint8)
         png_bytes = _make_png_bytes(png, fmt="PNG")
 
-        d = preprocess_for_yolo(dicom_bytes, is_dicom=True)
-        p = preprocess_for_yolo(png_bytes, is_dicom=False)
+        d_arr, _, _ = preprocess_for_yolo(dicom_bytes, is_dicom=True)
+        p_arr, _, _ = preprocess_for_yolo(png_bytes, is_dicom=False)
 
-        assert d.dtype == np.uint8
-        assert p.dtype == np.uint8
+        assert d_arr.dtype == np.uint8
+        assert p_arr.dtype == np.uint8

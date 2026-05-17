@@ -20,6 +20,7 @@ from __future__ import annotations
 import modal
 from pydantic import BaseModel
 
+from modal_app.postprocess import build_result_json, load_class_names
 from modal_app.preprocessing import preprocess_for_yolo
 
 # ---------------------------------------------------------------------------
@@ -40,12 +41,19 @@ inference_image = (
         "opencv-python-headless>=4.8.0",
         "numpy>=1.24.0,<2.0",
         "fastapi>=0.104.0",
+        "pyyaml>=6.0",
     )
     # Ship the whole modal_app package so the container can import sibling
-    # `preprocessing.py` from app.py (the preprocessing helpers live there
-    # so they're unit-testable without depending on `modal`).
+    # `preprocessing.py` / `postprocess.py` from app.py — these helpers live
+    # in separate modules so they're unit-testable without depending on `modal`.
     .add_local_python_source("modal_app")
+    # Mount the canonical class-name mapping into the container. Single source
+    # of truth lives in configs/classes.yaml; postprocess loads it at @modal.enter
+    # to resolve label_vn for each detection.
+    .add_local_file("configs/classes.yaml", remote_path="/configs/classes.yaml")
 )
+
+CLASSES_YAML_PATH = "/configs/classes.yaml"
 
 # Persistent volume holding the trained YOLO weights. Uploaded once via
 # `scripts/deploy.py --upload-weights`; survives across deploys so we don't
@@ -109,7 +117,7 @@ IOU_THRESHOLD = 0.45
 class SpineXRInference:
     @modal.enter()
     def load_model(self):
-        """Run once per container — load YOLO weights and init the S3 client."""
+        """Run once per container — load YOLO weights, class names, and clients."""
         import os
 
         import boto3
@@ -117,12 +125,28 @@ class SpineXRInference:
 
         self.model = YOLO(WEIGHTS_PATH)
 
+        # Class-name mapping (English + Vietnamese + French) for postprocess
+        # label_vn / label_fr fields.
+        (
+            self.class_names_en,
+            self.class_names_vn,
+            self.class_names_fr,
+        ) = load_class_names(CLASSES_YAML_PATH)
+
+        # Free-form version string for traceability in the result payload.
+        # Set MODEL_VERSION when uploading new weights (e.g. "yolo11s-2025-05-17");
+        # falls back to "unknown" so deploys don't fail when the env is unset.
+        self.model_version = os.environ.get("MODEL_VERSION", "unknown")
+
         self.backend_service_token = os.environ.get("BACKEND_SERVICE_TOKEN", "")
         self.backend_callback_token = os.environ.get("BACKEND_CALLBACK_TOKEN", "")
         self.s3_bucket = os.environ["S3_BUCKET_NAME"]
         self.s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "us-east-1"))
 
-        print(f"[enter] model loaded from {WEIGHTS_PATH}, bucket={self.s3_bucket}")
+        print(
+            f"[enter] model={WEIGHTS_PATH} version={self.model_version} "
+            f"bucket={self.s3_bucket} classes={len(self.class_names_en)}"
+        )
 
     def _download_s3(self, s3_key: str) -> bytes:
         """Fetch the raw image bytes for `s3_key` from the configured bucket.
@@ -134,16 +158,18 @@ class SpineXRInference:
         obj = self.s3.get_object(Bucket=self.s3_bucket, Key=s3_key)
         return obj["Body"].read()
 
-    def _run_inference(self, image_array) -> dict:
-        """Forward-pass YOLO on a preprocessed array and shape the result JSON.
+    def _run_inference(
+        self, image_array, *, original_size: tuple[int, int]
+    ) -> dict:
+        """Forward-pass YOLO + assemble the AI-10 result_json payload.
 
-        Returns the body that will be POSTed to `callback_url`. The model is
-        already loaded on `self.model` (@modal.enter), so this is just the
-        forward pass plus detection unpacking.
+        `image_array` is the resized preprocessed array fed to YOLO;
+        `original_size` is the (height, width) of the user's original upload
+        so bboxes can be scaled back to source coordinates in postprocess.
         """
         import time
 
-        h, w = image_array.shape[:2]
+        rsz_h, rsz_w = image_array.shape[:2]
         start = time.perf_counter()
         results = self.model.predict(
             image_array,
@@ -153,26 +179,17 @@ class SpineXRInference:
         )
         elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
 
-        detections = []
-        for result in results:
-            for box in result.boxes:
-                cls_id = int(box.cls[0])
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-                detections.append(
-                    {
-                        "label": self.model.names[cls_id],
-                        "confidence": float(box.conf[0]),
-                        "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
-                    }
-                )
-
-        return {
-            "inference_time_ms": elapsed_ms,
-            "image_width": w,
-            "image_height": h,
-            "num_detections": len(detections),
-            "detections": detections,
-        }
+        return build_result_json(
+            results,
+            inference_time_ms=elapsed_ms,
+            original_size=original_size,
+            resized_size=(rsz_h, rsz_w),
+            model_version=self.model_version,
+            class_names_en=self.class_names_en,
+            class_names_vn=self.class_names_vn,
+            class_names_fr=self.class_names_fr,
+            conf_threshold=CONF_THRESHOLD,
+        )
 
     def _post_callback(self, url: str, payload: dict) -> None:
         """POST `payload` to a backend callback URL (success or error).
@@ -216,15 +233,19 @@ class SpineXRInference:
         try:
             image_bytes = self._download_s3(req.s3_key)
             is_dicom = req.s3_key.lower().endswith(".dcm")
-            image_array = preprocess_for_yolo(image_bytes, is_dicom=is_dicom)
-            result = self._run_inference(image_array)
+            image_array, orig_h, orig_w = preprocess_for_yolo(
+                image_bytes, is_dicom=is_dicom
+            )
+            result = self._run_inference(
+                image_array, original_size=(orig_h, orig_w)
+            )
 
             print(
                 f"[infer] run_id={req.run_id} "
                 f"s3_key={req.s3_key} "
                 f"is_dicom={is_dicom} "
                 f"inference_ms={result['inference_time_ms']} "
-                f"detections={result['num_detections']}"
+                f"detections={len(result['detections'])}"
             )
             self._post_callback(req.callback_url, result)
             return {"status": "ok", "run_id": req.run_id}
