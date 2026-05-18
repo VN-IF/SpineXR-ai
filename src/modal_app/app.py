@@ -21,6 +21,8 @@ Deploy:
 # the Modal container (see `inference_image.imports()` below).
 from __future__ import annotations
 
+import os
+
 import modal
 from pydantic import BaseModel
 
@@ -28,6 +30,13 @@ from modal_app.embedding import predict_with_embedding, probe_embedding_dim
 from modal_app.pinecone_client import get_or_create_index, upsert_embedding
 from modal_app.postprocess import build_result_json, load_class_names
 from modal_app.preprocessing import preprocess_for_yolo
+
+# Staging vs production isolation (AI-13). Set MODAL_ENV=prod at deploy time;
+# default "staging" keeps developers safe — an unsuffixed deploy command
+# always lands in the staging Modal app, never accidentally touches prod.
+# The same suffix is appended to every secret name so a staging deploy
+# physically cannot read prod credentials.
+MODAL_ENV = os.environ.get("MODAL_ENV", "staging")
 
 # ---------------------------------------------------------------------------
 # Modal app + image
@@ -69,7 +78,7 @@ weights_volume = modal.Volume.from_name("spinexr-weights", create_if_missing=Tru
 WEIGHTS_MOUNT = "/weights"
 WEIGHTS_PATH = f"{WEIGHTS_MOUNT}/best.pt"
 
-app = modal.App("spinexr-inference")
+app = modal.App(f"spinexr-inference-{MODAL_ENV}")
 
 
 # ---------------------------------------------------------------------------
@@ -118,12 +127,14 @@ IOU_THRESHOLD = 0.45
     timeout=60,
     volumes={WEIGHTS_MOUNT: weights_volume},
     secrets=[
-        # spinexr-aws:      AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_BUCKET_NAME
-        # spinexr-auth:     BACKEND_SERVICE_TOKEN, BACKEND_CALLBACK_TOKEN
-        # spinexr-pinecone: PINECONE_API_KEY, PINECONE_INDEX_NAME
-        modal.Secret.from_name("spinexr-aws"),
-        modal.Secret.from_name("spinexr-auth"),
-        modal.Secret.from_name("spinexr-pinecone"),
+        # Per-env secret naming (AI-13). Each secret is suffixed with MODAL_ENV
+        # so the staging app physically cannot read prod credentials.
+        # spinexr-aws-{env}:      AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_BUCKET_NAME
+        # spinexr-auth-{env}:     BACKEND_SERVICE_TOKEN, BACKEND_CALLBACK_TOKEN, MODEL_VERSION
+        # spinexr-pinecone-{env}: PINECONE_API_KEY, PINECONE_INDEX_NAME
+        modal.Secret.from_name(f"spinexr-aws-{MODAL_ENV}"),
+        modal.Secret.from_name(f"spinexr-auth-{MODAL_ENV}"),
+        modal.Secret.from_name(f"spinexr-pinecone-{MODAL_ENV}"),
     ],
     min_containers=0,
     scaledown_window=300,

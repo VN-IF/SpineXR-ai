@@ -17,10 +17,14 @@ without affecting the request-path container's lifecycle config.
 from __future__ import annotations
 
 import csv
+import os
 from collections import defaultdict
 from pathlib import Path
 
 import modal
+
+# Same staging/prod isolation pattern as src/modal_app/app.py (AI-13).
+MODAL_ENV = os.environ.get("MODAL_ENV", "staging")
 
 # Reuse the inference image but extend it with pandas for CSV parsing
 # inside the local_entrypoints (annotations join). pandas isn't needed
@@ -57,7 +61,7 @@ training_images_volume = modal.Volume.from_name(
 )
 TRAINING_IMAGES_MOUNT = "/training-images"
 
-app = modal.App("spinexr-indexer")
+app = modal.App(f"spinexr-indexer-{MODAL_ENV}")
 
 # Pinecone batch size — caps both the Modal-side batch ingest and the
 # Pinecone upsert call. 100 keeps under Pinecone's per-request limit on
@@ -134,7 +138,7 @@ def chunk_items(items: list, size: int) -> list[list]:
         WEIGHTS_MOUNT: weights_volume,
         TRAINING_IMAGES_MOUNT: training_images_volume,
     },
-    secrets=[modal.Secret.from_name("spinexr-pinecone")],
+    secrets=[modal.Secret.from_name(f"spinexr-pinecone-{MODAL_ENV}")],
     min_containers=0,
     scaledown_window=120,
 )

@@ -1,6 +1,7 @@
 .PHONY: setup venv lint test data preflight sanity eval deploy clean clean-venv reset help \
        train train-list train-baseline train-yolo11s-p2 train-rt-detr \
-       docker-build docker-train docker-api docker-test
+       docker-build docker-train docker-api docker-test \
+       deploy-staging deploy-prod serve-local smoke-test index-training-staging index-training-prod
 
 VENV_DIR = .venv
 PYTHON = $(VENV_DIR)/bin/python
@@ -140,8 +141,40 @@ sanity: ## Overfit-1-batch sanity test (run BEFORE every multi-hour training)
 eval: ## Evaluate trained weights on val (override SPLIT=test, WEIGHTS=path/to/best.pt)
 	$(PYTHON) scripts/evaluate.py --split $(or $(SPLIT),val) $(if $(WEIGHTS),--weights $(WEIGHTS))
 
-deploy: ## Deploy to Modal.com
+deploy: ## (legacy) Deploy to Modal — prefer deploy-staging / deploy-prod
 	$(PYTHON) scripts/deploy.py
+
+# =============================================================================
+# Modal deployment — staging vs production (AI-13)
+# MODAL_ENV selects which app+secret suffix to use; both `app.py` and
+# `indexer.py` read it. Default (no env set) is staging — safer than prod.
+# =============================================================================
+
+deploy-staging: ## Deploy inference + indexer to spinexr-*-staging Modal apps
+	MODAL_ENV=staging $(PYTHON) -m modal deploy src/modal_app/app.py
+	MODAL_ENV=staging $(PYTHON) -m modal deploy src/modal_app/indexer.py
+
+deploy-prod: ## Deploy inference + indexer to spinexr-*-prod Modal apps
+	@printf "Deploying to PROD. Continue? [y/N] " && read ans && [ "$$ans" = "y" ]
+	MODAL_ENV=prod $(PYTHON) -m modal deploy src/modal_app/app.py
+	MODAL_ENV=prod $(PYTHON) -m modal deploy src/modal_app/indexer.py
+
+serve-local: ## Dev mode — modal serve with hot reload (uses staging secrets/volume)
+	MODAL_ENV=staging $(PYTHON) -m modal serve src/modal_app/app.py
+
+smoke-test: ## POST a sample request to the deployed Modal endpoint; verify status=ok
+	@if [ -z "$(URL)" ] || [ -z "$(TOKEN)" ] || [ -z "$(S3_KEY)" ]; then \
+		echo "Usage:  make smoke-test URL=https://...predict.modal.run TOKEN=<bearer> S3_KEY=<path>"; \
+		exit 1; \
+	fi
+	$(PYTHON) scripts/smoke_test.py --endpoint-url $(URL) --token $(TOKEN) --s3-key $(S3_KEY)
+
+index-training-staging: ## Index training set into the staging Pinecone index
+	MODAL_ENV=staging $(PYTHON) scripts/index_training_set.py
+
+index-training-prod: ## Index training set into the prod Pinecone index
+	@printf "Re-index PROD Pinecone. Continue? [y/N] " && read ans && [ "$$ans" = "y" ]
+	MODAL_ENV=prod $(PYTHON) scripts/index_training_set.py
 
 # =============================================================================
 # Docker

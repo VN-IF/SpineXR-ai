@@ -194,30 +194,63 @@ modal token new    # Opens browser to authenticate
 
 Or set `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` in `.env`.
 
+### One-time per-environment setup
+
+Staging and production are physically isolated Modal apps (`spinexr-inference-staging`
+vs `spinexr-inference-prod`) and read **different** secrets. Create six secrets total
+(three names × two envs):
+
+```bash
+# Staging
+modal secret create spinexr-aws-staging      AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_REGION=us-east-1 S3_BUCKET_NAME=spinexr-uploads-staging
+modal secret create spinexr-auth-staging     BACKEND_SERVICE_TOKEN=... BACKEND_CALLBACK_TOKEN=... MODEL_VERSION=yolo11s-p2-2026-05-18
+modal secret create spinexr-pinecone-staging PINECONE_API_KEY=... PINECONE_INDEX_NAME=spinexr-cases-staging
+
+# Prod
+modal secret create spinexr-aws-prod         AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_REGION=us-east-1 S3_BUCKET_NAME=spinexr-uploads-prod
+modal secret create spinexr-auth-prod        BACKEND_SERVICE_TOKEN=... BACKEND_CALLBACK_TOKEN=... MODEL_VERSION=yolo11s-p2-2026-05-18
+modal secret create spinexr-pinecone-prod    PINECONE_API_KEY=... PINECONE_INDEX_NAME=spinexr-cases-prod
+```
+
 ### Upload model weights to Modal Volume
 
 After training, upload `best.pt` to Modal's persistent storage:
 
 ```bash
-modal run src/modal_app/app.py \
+modal run src/modal_app/app.py::upload_weights \
   --local-path runs/spinexr/weights/best.pt
 ```
 
 ### Deploy
 
 ```bash
-make deploy
-# or
-modal deploy src/modal_app/app.py
+make deploy-staging     # MODAL_ENV=staging modal deploy ...
+make deploy-prod        # confirms y/N before deploying
 ```
+
+Each target deploys BOTH apps (`app.py` for the inference endpoint and
+`indexer.py` for the AI-12 training-set indexer). Modal prints the public
+URL of the inference endpoint.
 
 ### Dev mode (hot reload)
 
 ```bash
-modal serve src/modal_app/app.py
+make serve-local        # modal serve, staging secrets/volume
 ```
 
-Modal will print the public URL of the deployed API.
+### Smoke test
+
+After a deploy, hit the endpoint with a known-good S3 key:
+
+```bash
+make smoke-test \
+  URL=https://USER--spinexr-inference-staging-spinexrinference-predict.modal.run \
+  TOKEN="$BACKEND_SERVICE_TOKEN" \
+  S3_KEY=cases/test/uploads/sample.jpg
+```
+
+The script POSTs the request, waits for the synchronous pipeline to finish,
+and asserts `status: ok` in the response. Non-zero exit code on any failure.
 
 ---
 
