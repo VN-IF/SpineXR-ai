@@ -1,11 +1,15 @@
-"""Modal serverless GPU inference endpoint for SpineXR (AI-09).
+"""Modal serverless GPU inference endpoint for SpineXR (AI-09 / AI-10 / AI-11).
 
 Flow:
-    Backend POSTs {run_id, s3_key, callback_url, callback_error_url} with
-    Authorization: Bearer <BACKEND_SERVICE_TOKEN>. This function downloads
-    the image from S3, converts DICOM -> PNG if needed (same windowing as
-    AI-03), runs YOLO inference, then POSTs the result back to callback_url
-    (or callback_error_url on failure).
+    Backend POSTs {run_id, s3_key, callback_url, callback_error_url, ...}
+    with Authorization: Bearer <BACKEND_SERVICE_TOKEN>. This function:
+      1. Downloads the image from S3.
+      2. Converts DICOM -> PNG if needed (AI-03 windowing).
+      3. Runs YOLO inference once, capturing both detections AND a backbone
+         embedding via forward hook (AI-11).
+      4. Posts the result to callback_url (or callback_error_url on failure).
+      5. Best-effort upserts the embedding into Pinecone after the callback.
+         Pinecone failures log a warning and are otherwise ignored.
 
 Deploy:
     modal deploy src/modal_app/app.py
@@ -20,6 +24,8 @@ from __future__ import annotations
 import modal
 from pydantic import BaseModel
 
+from modal_app.embedding import predict_with_embedding, probe_embedding_dim
+from modal_app.pinecone_client import get_or_create_index, upsert_embedding
 from modal_app.postprocess import build_result_json, load_class_names
 from modal_app.preprocessing import preprocess_for_yolo
 
@@ -42,6 +48,7 @@ inference_image = (
         "numpy>=1.24.0,<2.0",
         "fastapi>=0.104.0",
         "pyyaml>=6.0",
+        "pinecone-client>=3.0.0",
     )
     # Ship the whole modal_app package so the container can import sibling
     # `preprocessing.py` / `postprocess.py` from app.py — these helpers live
@@ -85,6 +92,11 @@ class PredictRequest(BaseModel):
     s3_key: str
     callback_url: str
     callback_error_url: str
+    # Optional IDs the backend uses to group inferences. Forwarded into the
+    # Pinecone vector metadata for similar-case retrieval. Default "" so an
+    # older backend that doesn't yet send them still gets a valid request.
+    upload_id: str = ""
+    case_id: str = ""
 
 
 # YOLO inference thresholds — match ultralytics defaults. CONF is the minimum
@@ -106,10 +118,12 @@ IOU_THRESHOLD = 0.45
     timeout=60,
     volumes={WEIGHTS_MOUNT: weights_volume},
     secrets=[
-        # spinexr-aws:  AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_BUCKET_NAME
-        # spinexr-auth: BACKEND_SERVICE_TOKEN, BACKEND_CALLBACK_TOKEN
+        # spinexr-aws:      AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_BUCKET_NAME
+        # spinexr-auth:     BACKEND_SERVICE_TOKEN, BACKEND_CALLBACK_TOKEN
+        # spinexr-pinecone: PINECONE_API_KEY, PINECONE_INDEX_NAME
         modal.Secret.from_name("spinexr-aws"),
         modal.Secret.from_name("spinexr-auth"),
+        modal.Secret.from_name("spinexr-pinecone"),
     ],
     min_containers=0,
     scaledown_window=300,
@@ -143,9 +157,33 @@ class SpineXRInference:
         self.s3_bucket = os.environ["S3_BUCKET_NAME"]
         self.s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "us-east-1"))
 
+        # Pinecone for similar-case retrieval (AI-11). The embedding dimension
+        # depends on the model architecture, so we probe it once with a dummy
+        # forward pass instead of hardcoding it. If PINECONE_API_KEY is unset
+        # we leave self.pinecone_index = None and the upsert step becomes a
+        # no-op — useful for dev/CI without a real Pinecone account.
+        try:
+            self.embedding_dim = probe_embedding_dim(self.model)
+        except Exception as e:
+            print(f"[enter] embedding probe failed: {e} — Pinecone upsert disabled")
+            self.embedding_dim = 0
+            self.pinecone_index = None
+        else:
+            try:
+                self.pinecone_index = get_or_create_index(
+                    api_key=os.environ.get("PINECONE_API_KEY", ""),
+                    name=os.environ.get("PINECONE_INDEX_NAME", "spinexr-cases-dev"),
+                    dimension=self.embedding_dim,
+                )
+            except Exception as e:
+                print(f"[enter] Pinecone init failed: {e} — upsert disabled")
+                self.pinecone_index = None
+
         print(
             f"[enter] model={WEIGHTS_PATH} version={self.model_version} "
-            f"bucket={self.s3_bucket} classes={len(self.class_names_en)}"
+            f"bucket={self.s3_bucket} classes={len(self.class_names_en)} "
+            f"embedding_dim={self.embedding_dim} "
+            f"pinecone={'on' if self.pinecone_index is not None else 'off'}"
         )
 
     def _download_s3(self, s3_key: str) -> bytes:
@@ -158,20 +196,20 @@ class SpineXRInference:
         obj = self.s3.get_object(Bucket=self.s3_bucket, Key=s3_key)
         return obj["Body"].read()
 
-    def _run_inference(
-        self, image_array, *, original_size: tuple[int, int]
-    ) -> dict:
-        """Forward-pass YOLO + assemble the AI-10 result_json payload.
+    def _run_inference(self, image_array, *, original_size: tuple[int, int]):
+        """Forward-pass YOLO + assemble result_json + capture backbone embedding.
 
-        `image_array` is the resized preprocessed array fed to YOLO;
-        `original_size` is the (height, width) of the user's original upload
-        so bboxes can be scaled back to source coordinates in postprocess.
+        Returns:
+            (result_json, embedding) — the dict POSTed to the callback and a
+            1-D numpy vector for Pinecone. The forward hook in
+            `predict_with_embedding` captures both in a single GPU pass.
         """
         import time
 
         rsz_h, rsz_w = image_array.shape[:2]
         start = time.perf_counter()
-        results = self.model.predict(
+        results, embedding = predict_with_embedding(
+            self.model,
             image_array,
             conf=CONF_THRESHOLD,
             iou=IOU_THRESHOLD,
@@ -179,7 +217,7 @@ class SpineXRInference:
         )
         elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
 
-        return build_result_json(
+        result_json = build_result_json(
             results,
             inference_time_ms=elapsed_ms,
             original_size=original_size,
@@ -190,6 +228,7 @@ class SpineXRInference:
             class_names_fr=self.class_names_fr,
             conf_threshold=CONF_THRESHOLD,
         )
+        return result_json, embedding
 
     def _post_callback(self, url: str, payload: dict) -> None:
         """POST `payload` to a backend callback URL (success or error).
@@ -236,7 +275,7 @@ class SpineXRInference:
             image_array, orig_h, orig_w = preprocess_for_yolo(
                 image_bytes, is_dicom=is_dicom
             )
-            result = self._run_inference(
+            result, embedding = self._run_inference(
                 image_array, original_size=(orig_h, orig_w)
             )
 
@@ -247,7 +286,20 @@ class SpineXRInference:
                 f"inference_ms={result['inference_time_ms']} "
                 f"detections={len(result['detections'])}"
             )
+            # Callback first — backend gets results without waiting for the
+            # Pinecone round-trip. Then upsert best-effort: a failure here is
+            # logged and swallowed inside `upsert_embedding` so the response
+            # stays "ok" (similar-case retrieval is non-critical).
             self._post_callback(req.callback_url, result)
+            upsert_embedding(
+                self.pinecone_index,
+                vector=embedding,
+                run_id=req.run_id,
+                s3_key=req.s3_key,
+                upload_id=req.upload_id,
+                case_id=req.case_id,
+                labels=[d["label"] for d in result["detections"]],
+            )
             return {"status": "ok", "run_id": req.run_id}
 
         except Exception as e:

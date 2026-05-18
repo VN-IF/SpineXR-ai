@@ -236,9 +236,8 @@ SpineXR-ai/
 ├── src/spinexr/       # Core Python package
 │   ├── data/          # DICOM conversion, annotation parsing, splitting
 │   ├── training/      # Training and evaluation
-│   ├── inference/     # FastAPI app and predictor (local)
-│   └── retrieval/     # Pinecone embeddings and search
-├── src/modal_app/     # Modal.com serverless GPU inference endpoint
+│   └── inference/     # FastAPI app and predictor (local)
+├── src/modal_app/     # Modal.com serverless GPU inference endpoint (preprocess + YOLO + postprocess + Pinecone)
 ├── scripts/           # CLI entry points (called by Makefile)
 ├── notebooks/         # EDA and analysis
 ├── tests/             # pytest
