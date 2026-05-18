@@ -1,21 +1,22 @@
-"""Pinecone client wrappers for the SpineXR Modal inference endpoint (AI-11).
+"""Pinecone client wrappers for the SpineXR Modal pipelines (AI-11 + AI-12).
 
-Two responsibilities, kept as two separate functions:
-  1. `get_or_create_index` — idempotent index init, called once at container
-     start once we've probed the embedding dimension from the loaded model.
-  2. `upsert_embedding` — fire-and-forget single-vector upsert per inference.
+Two distinct write paths share this module:
+  * `upsert_embedding` (AI-11) — single-vector fire-and-forget after each
+    online inference. Failures are logged and swallowed.
+  * `upsert_training_batch` (AI-12) — batch upsert of training-set vectors
+    with ground-truth metadata. Caller surfaces failures, not us.
 
-Both isolate the caller from Pinecone errors. A missing API key, a network
-blip, or an unexpected Pinecone API response logs a warning and returns
-False/None rather than raising. AI-11 explicitly states:
-    "Nếu Pinecone upsert fail: log warning, không fail toàn bộ inference job"
-Similar-case retrieval is a nice-to-have on top of inference; it must never
-take the primary flow down with it.
+`get_or_create_index` is shared infra: idempotent index init called once
+at container start (after the embedding dim has been probed from the
+model).
+
+`list_all_ids` supports AI-12 resume: enumerates IDs already in the index
+so a re-run skips work that's already been done.
 
 `pinecone` is imported lazily inside `get_or_create_index` so this module
 can be imported (and unit-tested) without pinecone-client installed locally.
-`upsert_embedding` doesn't import pinecone at all — it just calls methods
-on the `index` handle passed in, which lets tests inject a Mock easily.
+The other functions just call methods on the `index` handle passed in,
+which lets tests inject a Mock easily.
 """
 
 import logging
@@ -114,3 +115,65 @@ def upsert_embedding(
     except Exception as e:
         logger.warning("[pinecone] upsert failed for run %s: %s", run_id, e)
         return False
+
+
+def list_all_ids(index, *, page_size: int = 100) -> set[str]:
+    """Paginate through all vector IDs in the index. Returns a set for O(1) lookups.
+
+    Used by AI-12's training-set indexer to skip already-indexed image_ids
+    on resume. For ~10K vectors this is ~100 round-trips at page_size=100,
+    well under a minute. For larger indexes consider increasing page_size
+    (Pinecone caps it at 100 for serverless as of v3 SDK).
+
+    Errors propagate — unlike `upsert_embedding`, this is called by an
+    orchestrator that needs to know if Pinecone is unreachable BEFORE
+    spending GPU minutes on indexing.
+    """
+    if index is None:
+        return set()
+
+    ids: set[str] = set()
+    for page in index.list(limit=page_size):
+        ids.update(page)
+    return ids
+
+
+def upsert_training_batch(index, batch: list[dict]) -> int:
+    """Batch-upsert training-set vectors. Returns the number of vectors written.
+
+    `batch` items must be dicts with keys:
+        image_id  (str)   — used as the Pinecone vector ID
+        vector    (list[float] | numpy.ndarray) — L2-normalized embedding
+        study_id  (str)
+        labels    (list[str]) — ground-truth lesion types from annotations
+
+    Metadata schema is intentionally different from `upsert_embedding`:
+    no run_id/upload_id/case_id (those are runtime-only concepts), and a
+    `source: "training"` tag so downstream similarity search can filter
+    training vs runtime vectors if needed.
+
+    Errors propagate — the caller (AI-12 orchestrator) needs to react to
+    partial failures, e.g. retry the batch or stop the script.
+    """
+    if index is None or not batch:
+        return 0
+
+    vectors = []
+    for item in batch:
+        v = item["vector"]
+        values = v.tolist() if hasattr(v, "tolist") else list(v)
+        vectors.append(
+            {
+                "id": item["image_id"],
+                "values": values,
+                "metadata": {
+                    "image_id": item["image_id"],
+                    "study_id": item["study_id"],
+                    "labels": item["labels"],
+                    "source": "training",
+                    "indexed_at": datetime.now(UTC).isoformat(),
+                },
+            }
+        )
+    index.upsert(vectors=vectors)
+    return len(vectors)
