@@ -21,22 +21,6 @@ class PredictionResponse(BaseModel):
     processing_time_ms: float = Field(description="Inference time in milliseconds")
 
 
-class SimilarCase(BaseModel):
-    """A similar historical case from vector search."""
-
-    image_id: str
-    study_id: str
-    similarity_score: float
-    lesion_types: list[str]
-
-
-class SimilarCaseResponse(BaseModel):
-    """Response from /search/similar endpoint."""
-
-    query_image_id: str | None = None
-    similar_cases: list[SimilarCase]
-
-
 class HealthResponse(BaseModel):
     """Response from /health endpoint."""
 

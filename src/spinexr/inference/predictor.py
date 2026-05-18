@@ -59,22 +59,6 @@ class SpineXRPredictor:
 
         return detections
 
-    def predict_file(self, file_path: str | Path) -> list[dict]:
-        """Run inference on an image file (JPG/PNG).
-
-        Args:
-            file_path: Path to image file.
-
-        Returns:
-            List of detection dicts.
-        """
-        import cv2
-
-        image = cv2.imread(str(file_path), cv2.IMREAD_GRAYSCALE)
-        if image is None:
-            raise ValueError(f"Could not read image: {file_path}")
-        return self.predict_image(image)
-
     def predict_dicom(self, dicom_path: str | Path) -> list[dict]:
         """Run inference on a DICOM file.
 

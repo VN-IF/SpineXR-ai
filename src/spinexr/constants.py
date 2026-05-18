@@ -11,7 +11,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 INTERIM_DIR = DATA_DIR / "interim"
-PROCESSED_DIR = DATA_DIR / "processed"
 RUNS_DIR = PROJECT_ROOT / "runs"
 CONFIGS_DIR = PROJECT_ROOT / "configs"
 
@@ -69,8 +68,3 @@ VAL_FRACTION: float = 0.2
 # Training-time RNG (model init, augmentation, dataloader shuffle) is set
 # separately by each pipeline's own `seed:` key in configs/train_*.yaml.
 RANDOM_SEED: int = 42
-
-# ---------------------------------------------------------------------------
-# Week 1 prototyping
-# ---------------------------------------------------------------------------
-PROTOTYPE_N_IMAGES: int = 500
