@@ -138,8 +138,14 @@ preflight: ## Automated config + GPU smoke checks (CPU tests always run, GPU tes
 sanity: ## Overfit-1-batch sanity test (run BEFORE every multi-hour training)
 	$(PYTHON) scripts/sanity_overfit.py
 
-eval: ## Evaluate trained weights on val (override SPLIT=test, WEIGHTS=path/to/best.pt)
-	$(PYTHON) scripts/evaluate.py --split $(or $(SPLIT),val) $(if $(WEIGHTS),--weights $(WEIGHTS))
+eval: ## Evaluate trained weights — REQUIRES WEIGHTS=path/to/best.pt (override SPLIT=test for test split)
+	@if [ -z "$(WEIGHTS)" ]; then \
+		echo "❌ WEIGHTS= is required. Example:"; \
+		echo "   make eval WEIGHTS=runs/spinexr_yolo11s_p2/weights/best.pt"; \
+		echo "   make eval WEIGHTS=runs/spinexr_rt_detr_l/weights/best.pt SPLIT=test"; \
+		exit 2; \
+	fi
+	$(PYTHON) scripts/evaluate.py --split $(or $(SPLIT),val) --weights $(WEIGHTS)
 
 # =============================================================================
 # Modal deployment — staging vs production (AI-13)

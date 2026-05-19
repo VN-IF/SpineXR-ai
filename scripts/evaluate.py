@@ -22,7 +22,7 @@ from pathlib import Path
 
 import typer
 
-from spinexr.constants import CONFIGS_DIR, PROJECT_ROOT, RUNS_DIR
+from spinexr.constants import CONFIGS_DIR, PROJECT_ROOT
 from spinexr.training.evaluate import evaluate_model, visualize_predictions
 
 app = typer.Typer()
@@ -44,8 +44,15 @@ def _run_id_from_weights(weights: Path) -> str:
 @app.command()
 def main(
     weights: Path = typer.Option(
-        RUNS_DIR / "spinexr_yolo11s_v2" / "weights" / "best.pt",
-        help="Path to weights .pt file.",
+        ...,
+        "--weights",
+        "-w",
+        help=(
+            "Path to weights .pt file (required). Three trained pipelines "
+            "to choose from: runs/spinexr_yolo11s_p2/weights/best.pt, "
+            "runs/spinexr_rt_detr_l/weights/best.pt, "
+            "runs/spinexr_sparse_rcnn/weights/best.pt."
+        ),
     ),
     data: Path = typer.Option(CONFIGS_DIR / "data.yaml", help="Dataset YAML."),
     split: str = typer.Option("val", help="Split: val or test."),
