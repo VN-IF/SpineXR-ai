@@ -76,8 +76,9 @@ inference_image = (
 CLASSES_YAML_PATH = "/configs/classes.yaml"
 
 # Persistent volume holding the trained YOLO weights. Uploaded once via
-# `scripts/deploy.py --upload-weights`; survives across deploys so we don't
-# re-ship a 200 MB .pt file with every code change.
+# `modal run src/modal_app/app.py::upload_weights --local-path ...`;
+# survives across deploys so we don't re-ship a 200 MB .pt file with every
+# code change.
 weights_volume = modal.Volume.from_name("spinexr-weights", create_if_missing=True)
 WEIGHTS_MOUNT = "/weights"
 WEIGHTS_PATH = f"{WEIGHTS_MOUNT}/best.pt"

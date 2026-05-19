@@ -1,4 +1,4 @@
-.PHONY: setup venv lint test data preflight sanity eval deploy clean clean-venv reset help \
+.PHONY: setup venv lint test data preflight sanity eval clean clean-venv reset help \
        train train-list train-baseline train-yolo11s-p2 train-rt-detr \
        docker-build docker-train docker-api docker-test \
        deploy-staging deploy-prod serve-local smoke-test index-training-staging index-training-prod
@@ -140,9 +140,6 @@ sanity: ## Overfit-1-batch sanity test (run BEFORE every multi-hour training)
 
 eval: ## Evaluate trained weights on val (override SPLIT=test, WEIGHTS=path/to/best.pt)
 	$(PYTHON) scripts/evaluate.py --split $(or $(SPLIT),val) $(if $(WEIGHTS),--weights $(WEIGHTS))
-
-deploy: ## (legacy) Deploy to Modal — prefer deploy-staging / deploy-prod
-	$(PYTHON) scripts/deploy.py
 
 # =============================================================================
 # Modal deployment — staging vs production (AI-13)
