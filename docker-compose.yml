@@ -3,8 +3,10 @@
 # =============================================================================
 # Usage:
 #   docker compose up train        # Run training
-#   docker compose up api          # Start inference API
 #   docker compose run --rm test   # Run tests
+#
+# Production inference runs on Modal.com (see Makefile `deploy-staging` /
+# `deploy-prod`), not Docker.
 # =============================================================================
 
 services:
@@ -29,18 +31,6 @@ services:
     #   docker compose run --rm train make train-yolo11s-p2
     #   docker compose run --rm train make train-rt-detr
     command: python scripts/train.py --prototype --config configs/train_yolo11s_p2.yaml
-
-  # Inference API
-  api:
-    build:
-      context: .
-      target: api
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./runs:/app/runs
-    environment:
-      - PINECONE_API_KEY=${PINECONE_API_KEY:-}
 
   # Run tests
   test:

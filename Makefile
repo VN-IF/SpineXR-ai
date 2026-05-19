@@ -1,6 +1,6 @@
 .PHONY: setup venv lint test data preflight sanity eval clean clean-venv reset help \
        train train-list train-baseline train-yolo11s-p2 train-rt-detr \
-       docker-build docker-train docker-api docker-test \
+       docker-build docker-train docker-test \
        deploy-staging deploy-prod serve-local smoke-test index-training-staging index-training-prod
 
 VENV_DIR = .venv
@@ -26,7 +26,7 @@ venv: ## Create virtual environment
 	@echo "Activate it with:  source $(VENV_DIR)/bin/activate"
 
 setup: venv ## Create venv + install all dependencies
-	$(PIP) install -e ".[dev,api,deploy]"
+	$(PIP) install -e ".[dev,deploy]"
 	@echo ""
 	@echo "Setup complete! Activate venv:  source $(VENV_DIR)/bin/activate"
 
@@ -188,9 +188,6 @@ docker-build: ## Build Docker images (train + api)
 
 docker-train: ## Run training in Docker (GPU required)
 	docker compose run --rm train
-
-docker-api: ## Start inference API in Docker
-	docker compose up api
 
 docker-test: ## Run tests in Docker
 	docker compose run --rm test

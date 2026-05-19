@@ -20,12 +20,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-api = [
-    "fastapi>=0.104.0",
-    "uvicorn[standard]>=0.24.0",
-    "python-multipart>=0.0.6",
-    "pinecone-client>=3.0.0",
-]
 deploy = [
     "modal>=0.56.0",
     "boto3>=1.34.0",
@@ -62,8 +56,6 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # typer requires typer.Option() as default argument — B008 is unavoidable here.
 "scripts/*.py" = ["B008"]
-# FastAPI requires File(...) as the parameter default — same B008 idiom.
-"src/spinexr/inference/*.py" = ["B008"]
 # Pytest convention is `assert actual == expected`; ruff flags the actual
 # variable being on the LHS as a "yoda" condition, but the test message and
 # pytest's assertion rewriting both rely on this order.

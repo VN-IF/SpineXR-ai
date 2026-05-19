@@ -39,19 +39,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-api = [...]      # FastAPI, uvicorn, pinecone — only when running the API
 deploy = [...]   # Modal, boto3, httpx — only when deploying to cloud
+training = [...] # W&B — only when training
 dev = [...]      # pytest, ruff, jupyter — only during development
 ```
 
 ### 2.2 How to install
 
 ```bash
-pip install -e .              # core deps only
-pip install -e ".[dev]"       # core + dev tools
-pip install -e ".[api]"       # core + API stack
-pip install -e ".[dev,api]"   # full local dev setup
-pip install -e ".[deploy]"    # core + Modal stack
+pip install -e .                    # core deps only
+pip install -e ".[dev]"             # core + dev tools
+pip install -e ".[deploy]"          # core + Modal deployment stack
+pip install -e ".[dev,deploy]"      # full local dev setup
+pip install -e ".[training]"        # core + W&B logging
 ```
 
 `-e` (editable install) — code changes take effect immediately, no reinstall needed.
@@ -114,11 +114,11 @@ requirements-deploy.txt       ← Modal + boto3
 The more files, the more inconsistencies. With `pyproject.toml`, groups **compose freely**:
 
 ```bash
-pip install -e ".[dev]"           # train + dev tools
-pip install -e ".[api]"           # serve only
-pip install -e ".[dev,api]"       # train + serve + dev tools (CI)
-pip install -e ".[deploy]"        # Modal deployment
-pip install -e ".[dev,api,deploy]" # full stack
+pip install -e ".[dev]"             # train + dev tools
+pip install -e ".[deploy]"          # Modal deployment
+pip install -e ".[training]"        # W&B logging
+pip install -e ".[dev,deploy]"      # train + deploy + dev tools (CI)
+pip install -e ".[dev,deploy,training]" # full stack
 ```
 
 No need to create new files when adding a combination.
@@ -205,9 +205,9 @@ pip install -r requirements.lock
 | Modern standard | ❌ ad-hoc | ✅ PEP 621 |
 | Production lock | ❌ maintain manually | ✅ generated from pyproject |
 
-### 3.8 Lighter inference image — still achievable
+### 3.8 Lighter images — still achievable
 
-The main concern with the two-requirements pattern is: the serving image should not include pandas/jupyter/matplotlib (heavy). With `pyproject.toml` + Docker multi-stage, you still get this:
+The main concern with the two-requirements pattern is: each environment should not include the others' heavy deps (e.g., a deploy-only environment shouldn't ship pandas/jupyter/matplotlib). With `pyproject.toml` + Docker multi-stage, you still get this:
 
 ```dockerfile
 # Dockerfile (multi-stage)
@@ -217,18 +217,10 @@ COPY pyproject.toml .
 # Training stage: full install
 FROM base AS train
 RUN pip install -e ".[dev]"
-
-# API stage: minimal install
-FROM base AS api
-RUN pip install -e ".[api]"   # NO pandas, jupyter, matplotlib
-CMD ["uvicorn", "spinexr.inference.app:app", ...]
+CMD ["python", "scripts/train.py", ...]
 ```
 
-Different build targets → different image sizes:
-```bash
-docker build --target train -t spinexr:train .   # ~5 GB
-docker build --target api -t spinexr:api .       # ~1.5 GB
-```
+This project's actual inference path runs on Modal.com serverless (see `src/modal_app/`), which builds its own minimal image inside the Modal Image definition — no local Docker `api` stage needed. The Docker setup here is train-only.
 
 → The "lighter image" benefit of the two-requirements pattern is **fully preserved**, without losing the other benefits of `pyproject.toml`.
 

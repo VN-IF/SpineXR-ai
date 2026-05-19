@@ -150,40 +150,7 @@ make docker-train   # Run training in container
 
 ---
 
-## 5. Inference API
-
-### Local
-
-```bash
-uvicorn spinexr.inference.app:app --host 0.0.0.0 --port 8000
-```
-
-### Docker
-
-```bash
-make docker-api
-```
-
-API available at `http://localhost:8000`.
-
-### Endpoints
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/health` | Health check |
-| `POST` | `/predict` | Detect lesions in JPG/PNG |
-| `POST` | `/predict/dicom` | Detect lesions in DICOM file |
-
-Example:
-
-```bash
-curl -X POST http://localhost:8000/predict \
-  -F "file=@path/to/xray.jpg"
-```
-
----
-
-## 6. Deploy to Modal.com
+## 5. Deploy to Modal.com
 
 ### Prerequisites
 
@@ -254,7 +221,7 @@ and asserts `status: ok` in the response. Non-zero exit code on any failure.
 
 ---
 
-## 7. Development
+## 6. Development
 
 ```bash
 make lint    # Run ruff linter + formatter
@@ -268,8 +235,7 @@ SpineXR-ai/
 ├── configs/           # YAML configs for data, training, inference
 ├── src/spinexr/       # Core Python package
 │   ├── data/          # DICOM conversion, annotation parsing, splitting
-│   ├── training/      # Training and evaluation
-│   └── inference/     # FastAPI app and predictor (local)
+│   └── training/      # Training and evaluation
 ├── src/modal_app/     # Modal.com serverless GPU inference endpoint (preprocess + YOLO + postprocess + Pinecone)
 ├── scripts/           # CLI entry points (called by Makefile)
 ├── notebooks/         # EDA and analysis
