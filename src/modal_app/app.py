@@ -47,6 +47,10 @@ MODAL_ENV = os.environ.get("MODAL_ENV", "staging")
 # match training preprocessing or accuracy degrades.
 inference_image = (
     modal.Image.debian_slim(python_version="3.11")
+    # libgl1 + libglib2.0-0: ultralytics pulls opencv-python (non-headless) as
+    # a transitive dep, which needs libGL.so.1 at import time. Without these,
+    # `import cv2` crashes the container before @modal.enter even runs.
+    .apt_install("libgl1", "libglib2.0-0")
     .pip_install(
         "ultralytics>=8.1.0,<9.0",
         "boto3>=1.34.0",
@@ -57,7 +61,7 @@ inference_image = (
         "numpy>=1.24.0,<2.0",
         "fastapi>=0.104.0",
         "pyyaml>=6.0",
-        "pinecone-client>=3.0.0",
+        "pinecone>=3.0.0",
     )
     # Ship the whole modal_app package so the container can import sibling
     # `preprocessing.py` / `postprocess.py` from app.py — these helpers live

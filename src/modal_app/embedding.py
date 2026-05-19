@@ -113,7 +113,7 @@ def probe_embedding_dim(model, *, layer_idx: int = DEFAULT_EMBEDDING_LAYER) -> i
     correctly without having to hardcode a per-model constant. Cost is
     one ~200-500 ms forward pass amortized over the container lifetime.
     """
-    dummy = np.zeros((640, 640), dtype=np.uint8)
+    dummy = np.zeros((640, 640, 3), dtype=np.uint8)
     _, embedding = predict_with_embedding(
         model, dummy, layer_idx=layer_idx, verbose=False
     )

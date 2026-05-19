@@ -135,4 +135,6 @@ def preprocess_for_yolo(
     orig_h, orig_w = arr.shape[:2]
     arr = resize_longest_side(arr, target_size=IMAGE_SIZE)
     arr = apply_clahe(arr, clip_limit=CLAHE_CLIP_LIMIT, tile_grid=CLAHE_TILE_GRID)
+    # YOLO expects 3-channel input; replicate grayscale across RGB channels.
+    arr = np.stack([arr, arr, arr], axis=-1)
     return arr, orig_h, orig_w

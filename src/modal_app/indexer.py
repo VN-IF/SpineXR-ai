@@ -31,6 +31,9 @@ MODAL_ENV = os.environ.get("MODAL_ENV", "staging")
 # in the container at all — the indexer methods just take pre-built dicts.
 inference_image = (
     modal.Image.debian_slim(python_version="3.11")
+    # libgl1 + libglib2.0-0: ultralytics pulls opencv-python (non-headless) as
+    # a transitive dep, which needs libGL.so.1 at import time.
+    .apt_install("libgl1", "libglib2.0-0")
     .pip_install(
         "ultralytics>=8.1.0,<9.0",
         "Pillow>=10.0.0",
@@ -38,7 +41,7 @@ inference_image = (
         "opencv-python-headless>=4.8.0",
         "numpy>=1.24.0,<2.0",
         "pyyaml>=6.0",
-        "pinecone-client>=3.0.0",
+        "pinecone>=3.0.0",
         "tqdm>=4.65.0",
     )
     .add_local_python_source("modal_app")
