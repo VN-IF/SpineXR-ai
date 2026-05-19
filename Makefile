@@ -196,10 +196,10 @@ docker-test: ## Run tests in Docker
 # Cleanup
 # =============================================================================
 
-clean: ## Remove interim and processed data (keeps raw)
-	rm -rf data/interim data/processed runs
+clean: ## Remove ALL derived data (keeps raw). Forces `make data` to rebuild splits + interim from scratch.
+	rm -rf data/interim data/splits runs
 
 clean-venv: ## Remove .venv (chain with setup: make clean-venv setup)
 	rm -rf $(VENV_DIR)
 
-reset: clean clean-venv ## Full wipe: venv + interim + processed + runs (keeps raw)
+reset: clean clean-venv ## Full wipe: venv + interim + splits + runs (keeps raw)

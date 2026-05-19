@@ -123,7 +123,10 @@ augmentation:
 data:
     train_ann: data/splits/coco_train.json # produced by yolo2coco.py (TODO).
     val_ann: data/splits/coco_val.json
-    img_root: data/processed/images
+    img_root: data/interim/images # AI-05 path-list layout — JPGs live here, NOT
+        # data/processed/. The yolo2coco converter must emit
+        # COCO file_name fields like "train/<hash>.jpg" so
+        # mmdet resolves them against this img_root.
     num_workers: 4
 
 # ============================================================

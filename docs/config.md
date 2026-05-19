@@ -239,11 +239,11 @@ docker build --target api -t spinexr:api .       # ~1.5 GB
 ### 4.1 `data.yaml` — Dataset descriptor
 
 ```yaml
-path: ../data/processed
-train: images/train
-val: images/val
-test: images/test
-nc: 7                       # number of classes
+path: ../data
+train: splits/train.txt   # path-list (one image path per line, relative to `path`)
+val:   splits/val.txt
+test:  splits/test.txt
+nc: 7                     # number of classes
 names:
   0: Osteophytes
   1: Disc space narrowing
@@ -251,6 +251,8 @@ names:
 ```
 
 This is the **required** format for Ultralytics. YOLO reads this file to find the dataset and its classes.
+
+> **Path-list layout (AI-05 onward):** images live in `data/interim/images/{train,test}/` and labels in `data/interim/labels/{train,test}/`; the `data/splits/*.txt` files enumerate which images belong to each split (one path per line). YOLO derives label paths automatically by replacing `images/` → `labels/` and `.jpg` → `.txt`. There is no `data/processed/` directory — the earlier AI-03 pipeline that copied per-split image trees was dropped; see [docs/data_pipeline.md](data_pipeline.md) for the rationale.
 
 ### 4.2 `train_*.yaml` — Pipeline training configs
 
