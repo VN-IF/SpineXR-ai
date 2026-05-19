@@ -15,11 +15,10 @@ Detailed explanation of configuration files in the SpineXR AI service.
 | `configs/train_yolo11s_p2.yaml` | Challenger — YOLO11s + P2 head | When tuning the small-object challenger |
 | `configs/train_rt_detr.yaml` | Challenger — RT-DETR-l | When tuning the transformer challenger |
 | `configs/yolo11s-p2.yaml` | YOLO11+P2 model architecture (used by the YOLO11s+P2 train config) | When changing the P2 detection head structure |
-| `configs/inference.yaml` | Runtime config for API/deploy | When changing confidence threshold, device |
 | `.env` | Secrets + per-environment values | On each machine/environment |
 | `.env.example` | Template for `.env` (committed to git) | When adding a new env var |
 | `Makefile` | Shortcuts for commonly used commands | When adding a new workflow |
-| `Dockerfile` + `docker-compose.yml` | Containerize training and API | When changing the runtime environment |
+| `Dockerfile` + `docker-compose.yml` | Containerize training (GPU) | When changing the runtime environment |
 
 ---
 
@@ -272,24 +271,7 @@ erasing: 0.0             # could wipe rare-class lesions
 | `loss/cls` | FocalLoss γ=2 α=0.25 | YOLO BCE (global cls=1.0) | DETR hardcoded Focal |
 | `framework` | MMDetection | Ultralytics YOLO | Ultralytics RTDETR |
 
-### 4.3 `inference.yaml` — Runtime config
-
-```yaml
-weights_path: runs/spinexr/weights/best.pt
-device: cpu              # switch to "cuda:0" when a GPU is available
-conf_threshold: 0.25     # only show detections with conf > 25%
-iou_threshold: 0.45      # NMS threshold
-imgsz: 1024
-max_det: 50
-
-api_host: 0.0.0.0
-api_port: 8000
-
-modal_gpu: "T4"
-modal_timeout: 60
-```
-
-### 4.4 Why separate config from code?
+### 4.3 Why separate config from code?
 
 - **Easier experimentation:** changing a hyperparameter does not require editing Python code → no risk of breaking logic
 - **Reproducibility:** each training run saves its config file → you know exactly what settings were used
