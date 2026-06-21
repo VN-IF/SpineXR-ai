@@ -178,7 +178,8 @@ class TestPreprocessForYolo:
         # would have raised UnidentifiedImageError — reaching this assert
         # already proves the dispatch.
         assert arr.dtype == np.uint8
-        assert arr.ndim == 2
+        assert arr.ndim == 3  # YOLO needs 3-channel input: grayscale replicated to RGB
+        assert arr.shape[2] == 3
         assert (orig_h, orig_w) == (96, 128)
 
     def test_dispatches_to_image_decoder_when_is_dicom_false(self):
@@ -186,7 +187,8 @@ class TestPreprocessForYolo:
         data = _make_png_bytes(original, fmt="PNG")
         arr, orig_h, orig_w = preprocess_for_yolo(data, is_dicom=False)
         assert arr.dtype == np.uint8
-        assert arr.ndim == 2
+        assert arr.ndim == 3  # YOLO needs 3-channel input: grayscale replicated to RGB
+        assert arr.shape[2] == 3
         assert (orig_h, orig_w) == (128, 96)
 
     def test_large_image_is_resized_to_at_most_image_size(self):
@@ -197,9 +199,9 @@ class TestPreprocessForYolo:
         big = rng.integers(0, 256, size=(2048, 1024), dtype=np.uint8)
         data = _make_png_bytes(big, fmt="PNG")
         arr, orig_h, orig_w = preprocess_for_yolo(data, is_dicom=False)
-        assert max(arr.shape) == IMAGE_SIZE
-        # Aspect ratio preserved (2:1) → 1024 × 512.
-        assert arr.shape == (IMAGE_SIZE, IMAGE_SIZE // 2)
+        # Aspect ratio preserved (2:1) → 1024 × 512, plus the 3 replicated RGB channels.
+        assert arr.shape == (IMAGE_SIZE, IMAGE_SIZE // 2, 3)
+        assert max(arr.shape[:2]) == IMAGE_SIZE
         # Original dimensions surface unchanged.
         assert (orig_h, orig_w) == (2048, 1024)
 
@@ -209,7 +211,7 @@ class TestPreprocessForYolo:
         original = np.full((256, 256), 100, dtype=np.uint8)
         data = _make_png_bytes(original, fmt="PNG")
         arr, orig_h, orig_w = preprocess_for_yolo(data, is_dicom=False)
-        assert arr.shape == (256, 256)
+        assert arr.shape == (256, 256, 3)
         assert (orig_h, orig_w) == (256, 256)
 
     def test_dicom_extension_routing_via_real_pipeline(self):
