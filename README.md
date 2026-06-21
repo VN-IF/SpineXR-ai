@@ -219,6 +219,13 @@ make smoke-test \
 The script POSTs the request, waits for the synchronous pipeline to finish,
 and asserts `status: ok` in the response. Non-zero exit code on any failure.
 
+### Output contract
+
+The `/predict` JSON contract consumed by the backend and agent is locked and
+documented in [docs/contract.md](docs/contract.md), and guarded by
+[tests/test_modal_contract.py](tests/test_modal_contract.py). Change both sides
+together — never one repo alone.
+
 ---
 
 ## 6. Development
