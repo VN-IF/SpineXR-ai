@@ -7,6 +7,10 @@
 # Only ignores root-level data/, NOT src/spinexr/data/.
 /data/*
 !/data/README.md
+
+# scripts/evaluate.py writes GT-vs-pred overlay JPGs of patient X-rays into
+# results/ - same PhysioNet-restricted pixels as data/, different directory.
+/results/
 *.dicom
 *.dcm
 *.nii
