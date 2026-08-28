@@ -1,43 +1,45 @@
 # Hạ tầng thí nghiệm đa mô hình — Design
 
 **Ngày:** 2026-08-28
-**Trạng thái:** Đã duyệt, đã qua một vòng review và vá, chờ implementation plan
-**Phạm vi:** `configs/`, `experiments/` (mới), `src/spinexr/experiments/` (mới), `scripts/`, `Makefile`, `docs/`
-**Không đụng tới:** data pipeline (`src/spinexr/data/`), `src/modal_app/` (trừ một đường dẫn mặc định)
+**Trạng thái:** Đã qua hai vòng review (đúng/sai, và thừa/thiếu), chờ implementation plan
+**Phạm vi:** `configs/`, `experiments/` (mới), `src/spinexr/experiments/` (mới), `scripts/`, `Makefile`, `docs/`, và một thay đổi có chủ đích trong `src/spinexr/data/splitter.py` (mục 3.6)
+**Không đụng tới:** `src/modal_app/` (trừ một đường dẫn mặc định)
 
 ---
 
 ## 1. Vấn đề
 
-Repo hiện tại chạy được đúng một mô hình một lần. Sắp tới sẽ thử rất nhiều kiến trúc thuộc ba
-framework khác nhau, nên bảy điểm sau trở thành vật cản:
+Repo hiện tại chạy được đúng một mô hình một lần. Sắp tới sẽ thử nhiều kiến trúc thuộc ba framework
+khác nhau, nên tám điểm sau trở thành vật cản:
 
 | # | Vấn đề hiện tại | Hệ quả khi thử nhiều mô hình |
 |---|---|---|
-| P1 | `name: spinexr_yolo11s_p2` cố định trong config, `exist_ok: false` | Chạy lại lần hai là crash; đổi tên bằng tay thì mất dấu vết |
+| P1 | `name:` cố định trong config, `exist_ok: false` | Chạy lại lần hai là crash; đổi tên bằng tay thì mất dấu vết |
 | P2 | Weights ở `runs/<name>/`, eval JSON ở `results/`, ảnh vis ở thư mục thứ ba | Không có một chỗ duy nhất trả lời "mô hình này ra sao" |
-| P3 | Không lưu git commit, hash split, phiên bản thư viện cùng run | Ba tháng sau không tái lập được, không biết run nào chạy trên dữ liệu nào |
-| P4 | Khối augmentation bị copy-paste giữa ba config | Thêm một biến thể = nhân bản 150 dòng; sửa chính sách augmentation phải sửa N chỗ |
+| P3 | Không lưu git commit, hash split, phiên bản thư viện cùng run | Ba tháng sau không tái lập được |
+| P4 | Khối augmentation bị copy-paste giữa ba config | Thêm một biến thể = nhân bản 150 dòng |
 | P5 | `evaluate.py` gọi thẳng `YOLO(weights)` | RT-DETR và mmdet không đi qua được đường đánh giá |
 | P6 | Không có bảng so sánh chéo | README hứa "report Δ-mAP" nhưng không có gì sinh ra nó |
 | P7 | Mỗi framework tự tính mAP theo cách riêng | So mAP của Ultralytics với mAP của MMDetection là so táo với cam |
+| P8 | `train.txt` lặp dòng tới 7× để cân bằng lớp | Ultralytics đọc file đó nên **được cân bằng lớp miễn phí**; adapter đọc COCO JSON thì không. Các model sẽ nhìn thấy phân bố lớp khác nhau trên tập lệch 46× |
 
-P7 là vấn đề nghiêm trọng nhất và cũng là vấn đề ít lộ ra nhất. Nó không làm hỏng thứ gì cho tới
-lúc ta công bố một bảng so sánh sai.
+P7 và P8 là hai vấn đề nghiêm trọng nhất, và cũng là hai vấn đề ít lộ ra nhất. Chúng không làm hỏng
+thứ gì cho tới lúc ta công bố một bảng so sánh sai.
 
 ## 2. Nguyên tắc thiết kế
 
-1. **Adapter không được sinh metrics.** Mỗi framework chỉ có nhiệm vụ tạo ra predictions thô.
-   Một evaluator duy nhất biến predictions thành số. Đây là điều làm cho bảng so sánh bảo vệ được.
-2. **Một run là một thư mục tự chứa.** Đọc thư mục đó là biết đủ mọi thứ, không phải đi tìm nơi khác.
+1. **Adapter không được sinh metrics.** Mỗi framework chỉ tạo ra predictions thô. Một evaluator duy
+   nhất biến predictions thành số. Đây là điều làm cho bảng so sánh bảo vệ được.
+2. **Một run là một thư mục tự chứa.**
 3. **Bản ghi khoa học nằm trong git.** Metrics, manifest, report được commit; weights, output thô và
-   **mọi pixel ảnh bệnh nhân** thì không. Lịch sử thí nghiệm nằm trong `git log`, phản biện diễn ra
-   trong PR.
-4. **Giao thức đánh giá bị đóng băng trong code, không phải trong YAML.** Đổi giao thức là được
-   phép, nhưng phải bump version và các run thuộc hai version khác nhau không được xếp chung bảng.
-5. **Không bao giờ ghi đè.** Chạy lại tạo run mới. Đĩa rẻ hơn kết quả bị mất.
-6. **Không có file chia sẻ có thể ghi.** Mọi bảng tổng hợp đều dẫn xuất được từ các manifest, để năm
-   người làm trên năm nhánh không xung đột.
+   **mọi pixel ảnh bệnh nhân** thì không.
+4. **Không có file chia sẻ có thể ghi.** Mọi bảng tổng hợp đều dẫn xuất từ các manifest, để năm người
+   trên năm nhánh không xung đột.
+5. **Không bao giờ ghi đè.** Chạy lại tạo run mới.
+6. **Một sự thật ở đúng một chỗ.** Không có bản sao nào có thể trôi lệch khỏi bản gốc — không cache
+   metrics vào manifest, không mirror hằng số vào YAML, không giữ hai hash của cùng một sự việc.
+
+Nguyên tắc 6 là bài học của vòng review thứ hai: bản đầu của spec này tự vi phạm nó ba lần.
 
 ## 3. Layout
 
@@ -50,20 +52,19 @@ configs/
 ├── yolo11s-p2.yaml              # giữ nguyên (kiến trúc Ultralytics)
 ├── base/
 │   ├── aug_medical.yaml         # chính sách augmentation dùng chung
-│   ├── data_default.yaml        # split, imgsz, cache, workers, expected_splits_sha256
-│   ├── eval_protocol.yaml       # phải khớp hằng số trong protocol.py, nếu không thì lỗi
-│   └── reference_baselines.yaml # số đã công bố, kèm trích dẫn
+│   └── data_default.yaml        # split, imgsz, cache, workers
 ├── models/
-│   ├── yolo11s_p2.yaml
+│   ├── yolo11s_p2.yaml          # extends: base/aug_medical.yaml
 │   ├── rtdetr_l.yaml
 │   ├── sparse_rcnn_r50.yaml
-│   └── ...                      # mỗi kiến trúc một file
+│   └── ...
 └── experiments/
-    ├── E000_smoke.yaml          # toolchain smoke, 500 ảnh (thay cho --prototype cũ)
+    ├── E000_smoke.yaml          # toolchain smoke (thay cho --prototype cũ)
     ├── E001_yolo11s_p2_baseline.yaml
-    ├── E002_yolo11s_p2_mixup015.yaml
     └── ...                      # thường 8-15 dòng mỗi file
 ```
+
+Không có `eval_protocol.yaml` và không có `reference_baselines.yaml` — xem mục 4.4 và mục 9.
 
 ### 3.2 Thư mục thí nghiệm
 
@@ -76,12 +77,13 @@ experiments/
         ├── manifest.json            git   ← nguồn duy nhất để dựng leaderboard
         ├── config.resolved.yaml     git
         ├── train_metrics.jsonl      git
-        ├── REPORT.md                git
+        ├── REPORT.md                git — tự sinh, ghi đè mỗi lần
+        ├── NOTES.md                 git — người viết, KHÔNG BAO GIỜ tự sinh
         ├── eval/
         │   ├── val_metrics.json     git
         │   ├── test_metrics.json    git
         │   └── val_predictions.json  — bị ignore, nặng
-        ├── plots/                   git — CHỈ biểu đồ tổng hợp, tối đa 4 file
+        ├── plots/                   git — đúng 2 file, xem mục 7
         ├── qualitative/              — bị ignore, chứa pixel bệnh nhân
         ├── weights/                  — bị ignore
         └── framework/                — bị ignore, output thô của ultralytics/mmdet
@@ -96,23 +98,28 @@ runs/*/qualitative/
 runs/*/eval/*_predictions.json
 ```
 
-`.gitignore` gốc bỏ dòng `runs/` chặn tất cả (giữ nguyên `*.pt`, `wandb/`).
+**`REPORT.md` và `NOTES.md` là hai file tách rời, và đó là chủ ý.** Bản đầu của spec để ghi chú tay
+nằm trong REPORT.md giữa cặp mốc `<!-- BEGIN HUMAN -->`, và yêu cầu bộ sinh bảo toàn khối đó — tức
+là một phép **merge hai chiều trên file tự sinh**, với đủ ca biên: thiếu mốc, trùng mốc, mốc nằm
+trong code fence, người viết ra ngoài khối rồi mất chữ. File riêng mà generator không bao giờ mở thì
+không thể mất nội dung vì bug regenerate. Rẻ hơn và bền hơn.
 
 ### 3.3 Ranh giới dữ liệu bệnh nhân (bắt buộc)
 
 Dataset nằm dưới PhysioNet Restricted License. Commit một ảnh X-quang lên repo là vi phạm giấy phép,
-và git thì không quên. Vì vậy:
+và git thì không quên.
 
-- `plots/` **chỉ** chứa biểu đồ tổng hợp: PR curve, AP per-class, đường loss và val mAP theo epoch,
-  confusion matrix. Không bao giờ chứa pixel ảnh.
-- Ảnh overlay GT-vs-pred (thứ mà `visualize_predictions` hiện tại sinh ra, và là công cụ phân tích
-  giá trị nhất cho một dự án y tế) đi vào `qualitative/`, luôn bị gitignore.
-- Có một test tự động kiểm tra `plots/` không chứa file nào có nguồn gốc từ ảnh dataset.
+- `plots/` chỉ chứa biểu đồ tổng hợp. Ảnh overlay GT-vs-pred đi vào `qualitative/`, luôn bị gitignore.
+- **Bất biến được cưỡng chế tại đúng nơi pixel được ghi ra:** `plots.py::save_qualitative_samples`
+  **từ chối** mọi đích đến nằm ngoài `qualitative/`, và có test cho sự từ chối đó.
+- Test thứ hai: khẳng định `runs/*/qualitative/` khớp với gitignore hiệu lực.
 
-**Lỗi tiềm ẩn có sẵn cần vá kèm:** `scripts/evaluate.py` hiện ghi ảnh overlay vào
-`results/eval_<run>_<split>_samples/`, mà `results/` **không có** trong `.gitignore`. Thư mục đó
-chưa từng được tạo nên chưa xảy ra sự cố, nhưng chạy `make eval` rồi `git add -A` là dính. Vá
-`.gitignore` cho `results/` ngay ở PR 1, đừng đợi tới lúc xoá `scripts/evaluate.py` ở PR 2.
+Bản đầu của spec yêu cầu một test "`plots/` không chứa file nào bắt nguồn từ pixel dataset". Bỏ nó:
+**không thể kiểm chứng nguồn gốc của một file PNG.** Mọi hiện thực chỉ là proxy (mẫu tên file, kích
+thước, allowlist hàm vẽ), và một proxy xanh khiến người ta ngừng suy nghĩ về một vi phạm giấy phép
+mà git sẽ nhớ mãi. Như vậy còn tệ hơn không có test.
+
+> Lỗi tiềm ẩn `results/` chưa được gitignore đã được vá ở commit `ca73521`. Không còn việc phải làm.
 
 ### 3.4 Danh tính run
 
@@ -120,57 +127,81 @@ chưa từng được tạo nên chưa xảy ra sự cố, nhưng chạy `make e
 run_id = "{YYYYMMDD-HHMM}__{meta.name}__{git_short_sha}"
 ```
 
-Sắp xếp được theo thời gian, tự nói ra nó là thí nghiệm nào ở commit nào. Working tree bẩn thì thêm
-hậu tố `-dirty` vào phần sha, vì khi đó sha là một lời nói dối. Trùng hoàn toàn thì thêm `-2`.
+Working tree bẩn thì thêm hậu tố `-dirty` vào phần sha, vì khi đó sha là một lời nói dối. Trùng hoàn
+toàn thì thêm `-2`.
 
 ### 3.5 manifest.json
 
 ```json
 {
   "run_id": "...",
-  "experiment": "E001_yolo11s_p2_baseline",
+  "experiment": "yolo11s_p2_baseline",
   "framework": "ultralytics",
-  "status": "done",
+  "status": "running",
   "protocol_version": 1,
-  "git": { "commit": "c437e5f", "branch": "...", "dirty": false },
-  "data": {
-    "splits_sha256": { "train": "...", "val": "...", "test": "..." },
-    "coco_gt_sha256": { "val": "...", "test": "..." },
-    "n_images": { "train": 6711, "val": 1678, "test": 2077 }
-  },
-  "detection_postprocess": {
-    "kind": "nms", "iou": 0.6, "max_det": 300
-  },
-  "env": {
-    "python": "3.11.9", "torch": "2.3.1", "cuda": "12.1",
-    "ultralytics": "8.2.0", "gpu": "NVIDIA GeForce RTX 4060 8GB"
-  },
-  "timing": { "started_at": "...", "finished_at": "...", "duration_s": 18432 },
-  "metrics_summary": { "val_map50": 0.358, "val_map50_95": 0.191 },
-  "wandb_run_id": "abc123",
-  "seed": 42
+  "seed": 42,
+  "git_commit": "c437e5f",
+  "git_dirty": false,
+  "splits_sha256": { "train": "...", "val": "...", "test": "..." },
+  "n_images": { "train": 6720, "val": 1669, "test": 2077 },
+  "test_eval_count": 0,
+  "env": { "python": "3.11.9", "torch": "2.3.1", "cuda": "12.1",
+           "ultralytics": "8.2.0", "gpu": "NVIDIA GeForce RTX 4060 8GB" },
+  "started_at": "...", "finished_at": "...", "duration_s": 18432,
+  "wandb_run_id": "abc123"
 }
 ```
 
-`status` nhận `running` / `done` / `failed` / `killed`. Ghi `running` ngay khi bắt đầu để một run bị
-kill giữa chừng vẫn để lại dấu vết thay vì biến mất. **Run `failed` vẫn sinh REPORT.md** — "OOM ở
-batch=8 imgsz=1024 trên 4060" là thông tin khoa học, không phải rác.
+15 trường, không phải 25. Đã bỏ: `metrics_summary` (bản sao có thể trôi lệch khỏi `eval/*.json` —
+đúng loại bug spec này sinh ra để chặn; ≤60 run thì đọc thẳng file gốc mất vài mili-giây),
+`coco_gt_sha256` (dẫn xuất tất định từ `splits_sha256` — hai hash cho một sự việc),
+`detection_postprocess` (không ai đọc; thông tin đã nằm trong `config.resolved.yaml` cùng thư mục),
+`git.branch` (nhánh bị xoá, commit thì không).
 
-`metrics_summary` là bản sao rút gọn của `eval/val_metrics.json`, có mặt để dựng leaderboard mà
-không phải mở mọi file eval.
+`env` thu thập generic bằng `importlib.metadata.version` trên một danh sách tên ngắn, không viết tay
+theo từng framework.
+
+**`status` chỉ có ba giá trị: `running` / `done` / `failed`.** Bản đầu có `killed` — một trạng thái
+**không thể ghi được**: process bị OOM, bị reboot, bị Ctrl-C thì không ai chạy code để ghi gì cả, nên
+run đó nằm lại ở `running` vĩnh viễn và leaderboard tích tụ hàng zombie. Thay bằng luật hiển thị:
+manifest `running` có mtime cũ hơn 12 giờ thì leaderboard render là `presumed dead`. Không cần
+wrapper, không cần atexit.
+
+**Run `failed` vẫn sinh REPORT.md** — "OOM ở batch=8 imgsz=1024 trên 4060" là thông tin khoa học.
+
+### 3.6 Bỏ oversampling — thay bằng loss weighting
+
+`data/splits/train.txt` hiện có **12313 dòng cho 6720 ảnh duy nhất** (đo trực tiếp), do
+`compute_image_oversample_factors()` trong `src/spinexr/data/splitter.py` nhân bản mẫu của lớp hiếm
+tới 7×. `val.txt` (1669) và `test.txt` (2077) không lặp.
+
+Hệ quả là P8: adapter Ultralytics đọc thẳng `train.txt` nên hưởng cân bằng lớp miễn phí, còn adapter
+mmdet/HF đọc COCO JSON thì không — trừ khi mỗi adapter tự nhân bản lại. Khi đó "mọi model được chấm
+trên cùng dữ liệu" đúng ở khâu eval và **sai ở khâu train**, làm hỏng chính tuyên bố của tài liệu này.
+
+**Quyết định: bỏ oversampling ngoại tuyến.** `make split` sinh `train.txt` không lặp dòng; cân bằng
+lớp chuyển sang **loss weighting / focal loss khai báo trong config của từng model** — thứ mà cả ba
+framework đều có. Một đường dữ liệu duy nhất cho mọi adapter, và đòn bẩy cân bằng lớp trở thành một
+trục thí nghiệm tường minh thay vì một hiệu ứng phụ ẩn trong định dạng file.
+
+Đây là thay đổi duy nhất chạm vào data pipeline, và là **mở rộng phạm vi có chủ đích** so với bản
+đầu. Nó rẻ vì chưa có run nào tồn tại để làm mất giá trị. `compute_image_oversample_factors()` và
+phần `train_oversample_summary` của `split_info.json` bị gỡ; hash split thay đổi, đó là điều mong đợi.
 
 ## 4. Config composition
 
-### 4.1 Cơ chế
+### 4.1 Cơ chế — chuỗi cha đơn
 
-Khoá `extends:` nhận danh sách đường dẫn tương đối so với `configs/`. Giải quyết theo thứ tự sâu
-trước, deep-merge dict, file sau đè file trước, nội dung của chính file đè lên tất cả. Phát hiện
-vòng lặp thì báo lỗi.
+`extends:` nhận **một chuỗi** (không phải danh sách). Đi ngược lên theo chuỗi, deep-merge con đè cha.
+Vòng lặp thì báo lỗi.
+
+```
+base/aug_medical.yaml  ←  models/yolo11s_p2.yaml  ←  experiments/E001.yaml  ←  experiments/E002.yaml
+```
 
 ```yaml
-# configs/experiments/E002_yolo11s_p2_mixup015.yaml
-extends: [experiments/E001_yolo11s_p2_baseline.yaml]
-
+# configs/experiments/E002_yolo11s_p2_mixup015.yaml — toàn bộ file
+extends: experiments/E001_yolo11s_p2_baseline.yaml
 meta:
   name: yolo11s_p2_mixup015
   hypothesis: "mixup=0.15 phục hồi AP lớp hiếm mà không phá localization vật thể nhỏ"
@@ -179,393 +210,381 @@ train:
   mixup: 0.15
 ```
 
-### 4.2 Schema
+Bản đầu cho `extends:` nhận danh sách với phân giải sâu-trước — tức là đa kế thừa có thứ tự phân
+giải, đúng thứ khiến defaults list của Hydra làm mọi người bối rối, trong khi mục 14 lại chê Hydra vì
+phức tạp. Thứ ta thực sự cần là một **chuỗi**, không phải lưới. Khoảng 40 dòng, không có MRO phải
+giải thích, phát hiện vòng lặp còn ba dòng.
 
-Config đã resolve có đúng sáu namespace top-level:
+### 4.2 Schema — năm namespace
 
 | Namespace | Nội dung |
 |---|---|
-| `meta` | `name`, `description`, `hypothesis`, `baseline`, `tags`. `name` mặc định lấy theo tên file config (bỏ đuôi `.yaml`); khai báo tường minh thì đè lên. Đây là khoá gom nhóm seed ở leaderboard, nên hai biến thể khác nhau phải có `name` khác nhau. `baseline` trỏ tới **tên thí nghiệm khác**, không phải một run id |
+| `meta` | `name`, `description`, `hypothesis`, `baseline`, `tags`. `name` mặc định lấy theo tên file (bỏ đuôi `.yaml`). Đây là khoá gom nhóm seed ở leaderboard. `baseline` trỏ tới **tên thí nghiệm khác**, không phải một run id |
 | `framework` | `ultralytics` \| `mmdet` \| `hf` — chọn adapter |
-| `model` | `arch`, `init_weights`, tham số riêng của kiến trúc, **kể cả tham số hậu xử lý phát hiện** (NMS iou, hoặc num_queries với họ DETR) |
-| `data` | `yaml`, `imgsz`, `cache`, `workers`, `expected_splits_sha256` (mốc chuẩn cho R2, không truyền xuống framework) |
-| `train` | kwargs truyền thẳng cho framework (epochs, lr0, augmentation, ...) |
-| `eval` | `protocol_version`, `score_threshold`, `max_det` — chỉ ba trường, xem mục 4.4 |
+| `model` | `arch`, `init_weights`, tham số riêng của kiến trúc, tham số hậu xử lý (NMS iou, num_queries), và **trọng số cân bằng lớp** (mục 3.6) |
+| `data` | `yaml`, `imgsz`, `cache`, `workers`, `limit_train_images` (null = dùng hết; `E000_smoke.yaml` đặt 500) |
+| `train` | kwargs truyền thẳng cho framework |
 
-### 4.3 Hai guardrail
+Không còn namespace `eval:` — xem mục 4.4.
 
-**G1 — khoá lạ ở top level thì lỗi ngay.** Chặn lỗi kinh điển: gõ `mix_up: 0.15` thay vì `mixup`,
-framework im lặng bỏ qua, người chạy tưởng đã kiểm chứng mixup trong khi chưa hề.
+### 4.3 Guardrail G1 — khoá lạ ở top level thì lỗi ngay
 
-**G2 — `eval:` phải khớp hằng số trong `protocol.py`.** Xem mục 4.4.
+Chặn lỗi kinh điển: gõ `mix_up: 0.15` thay vì `mixup`, framework im lặng bỏ qua, người chạy tưởng đã
+kiểm chứng mixup trong khi chưa hề. Rẻ, và bắt đúng bug có thật.
 
-### 4.4 Giao thức đánh giá — đóng băng trong code
-
-Bản đầu của spec này để giao thức trong `configs/base/eval_protocol.yaml` và cho R1 so run với file
-đó. Cách đó **tự phá được**: sửa file là mọi run sau đều "khớp", trong khi run cũ đã đo bằng giao
-thức khác. Chốt chặn tự vô hiệu hoá.
-
-Cách làm đúng:
+### 4.4 Giao thức đánh giá — hai hằng số, một chỗ
 
 ```python
-# src/spinexr/experiments/protocol.py
+# trong src/spinexr/experiments/run.py
 PROTOCOL_VERSION = 1
 PROTOCOL = {"score_threshold": 0.001, "max_det": 300}
 ```
 
-`configs/base/eval_protocol.yaml` phải khớp hằng số này, lệch thì báo lỗi lúc load. Đổi giao thức =
-sửa hằng số **và** bump `PROTOCOL_VERSION`. Leaderboard **gom nhóm theo protocol version** và không
-xếp chung hai version — số cũ vẫn giữ nguyên giá trị, chỉ nằm ở bảng khác.
+`run.py` đóng dấu thẳng vào manifest. Hết. Không có YAML, không có namespace `eval:`, không có
+guardrail G2, không có luật kiểm tra trôi lệch.
 
-**Giao thức chỉ còn hai trường, và đó là chủ ý.** Bản đầu có `conf`, `iou`, `tta`; cả ba đều sai:
+Bản đầu để giao thức trong YAML. Bản vá thứ nhất nhận ra cách đó tự phá được (sửa file là mọi run sau
+đều "khớp") nên chuyển sang hằng số — **nhưng vẫn giữ luôn cả file YAML lẫn namespace `eval:`, rồi
+thêm code chứng minh cả ba khớp nhau, rồi thêm luật R1 chứng minh lại lần nữa lúc phản biện.** Ba
+biểu diễn của hai con số, cộng hai lớp kiểm tra. Một namespace config mà giá trị hợp lệ duy nhất là
+một hằng số thì không phải là config. Xoá cả ba lớp: freeze mạnh hơn vì giờ hai con số chỉ tồn tại ở
+đúng một chỗ.
 
-- **`tta` bị bỏ.** Ultralytics `augment=True`, TTA pipeline của MMDet, và HF (không có sẵn) là ba
-  thứ khác nhau. Gọi chúng là "cùng giao thức" là nói dối. TTA là mẹo triển khai; muốn đo thì làm
-  thành trục thí nghiệm riêng với `name` riêng.
-- **`iou` (ngưỡng NMS) bị chuyển sang `model:`.** Nó **vô nghĩa với họ DETR** — RT-DETR và
-  Deformable DETR dùng set prediction, không có NMS. Ranh giới cũ đặt NMS vào vùng "protocol" là
-  sai: **NMS là một phần của model**, không phải của thước đo. Cách mỗi framework sinh tập box được
-  ghi vào `manifest.detection_postprocess` như thuộc tính của model, không giả vờ là biến kiểm soát.
-- **`conf` đổi tên thành `score_threshold`** cho đúng bản chất: nó là ngưỡng cắt đuôi trước khi tính
-  AP, áp dụng được cho mọi họ model.
+Đổi giao thức = sửa hằng số **và** bump `PROTOCOL_VERSION`. Leaderboard tách bảng theo version.
+
+**Giao thức chỉ có hai trường, và đó là chủ ý.** `tta` bị bỏ vì Ultralytics `augment=True`, TTA
+pipeline của MMDet, và HF (không có sẵn) là ba thứ khác nhau — gọi chúng là "cùng giao thức" là nói
+dối. Ngưỡng NMS chuyển vào `model:` vì nó **vô nghĩa với họ DETR** (set prediction, không có NMS):
+NMS là một phần của model, không phải của thước đo.
 
 ## 5. Adapter
 
-### 5.1 Giao diện
+### 5.1 Giao diện — hai method
 
 ```python
 class Adapter(Protocol):
     framework: str
-
-    def fit(self, cfg: ResolvedConfig, run: RunDir) -> None:
-        """Train. Ghi checkpoint vào run.weights_dir, log epoch vào
-        run.train_metrics_path theo schema mục 5.5. KHÔNG trả về metrics."""
-
-    def predict(self, cfg: ResolvedConfig, run: RunDir, split: str) -> Path:
-        """Chạy inference trên split. Ghi predictions dạng COCO detections
-        và trả về đường dẫn. KHÔNG tính mAP."""
-
-    def describe_postprocess(self, cfg: ResolvedConfig) -> dict:
-        """Mô tả cách adapter sinh tập box (nms + tham số, hay set_prediction).
-        Đi thẳng vào manifest.detection_postprocess."""
+    def fit(self, cfg: ResolvedConfig, run: RunDir) -> None: ...
+    def predict(self, cfg: ResolvedConfig, run: RunDir, split: str) -> Path: ...
 ```
 
-Đăng ký bằng decorator `@register("mmdet")`. Import framework thực hiện lazy bên trong hàm, để
-thiếu mmdet không làm hỏng `import spinexr`.
+Bản vá thứ nhất thêm method thứ ba `describe_postprocess()`. Bỏ: nó ra đời chỉ để điền một trường
+manifest mà không ai đọc, trong khi thông tin đó đã nằm trong `config.resolved.yaml` **cùng thư mục**.
+Một method của interface mà nhiệm vụ là chép dữ liệu từ file A sang file B thì không phải interface.
 
-### 5.2 Định dạng predictions
+`Protocol` 12 dòng nằm luôn trong `adapters/__init__.py`, không cần file `base.py` riêng.
 
-Danh sách COCO detections, toạ độ tuyệt đối theo pixel của ảnh gốc:
+### 5.2 Định dạng predictions — ba quy ước phải chốt
 
 ```json
-[{"image_id": 42, "category_id": 0, "bbox": [x, y, w, h], "score": 0.87}]
+[{"image_id": 1734829901, "category_id": 0, "bbox": [x, y, w, h], "score": 0.87}]
 ```
 
-`image_id` là số nguyên do `coco.py` gán, ổn định giữa các lần chạy vì bắt nguồn từ thứ tự sắp xếp
-của file split. Adapter lọc theo `score_threshold` và cắt ở `max_det` của giao thức, không làm gì
-thêm.
+Ba chỗ mà một sai lệch âm thầm sẽ tạo ra bảng so sánh sai mà không hề crash:
 
-### 5.3 Ba adapter
+**(a) Không gian toạ độ = ảnh JPG trong `data/interim/images/` đúng như trên đĩa.** Không phải DICOM
+gốc — `scripts/convert_dicoms.py` đã resize về `DEFAULT_IMAGE_SIZE = 1024` cạnh dài. Adapter phải gỡ
+letterbox padding trước khi ghi. Đây là nguồn kinh điển của chênh lệch 2-3 điểm mAP. Có helper dùng
+chung và test round-trip một box đã biết trên **ảnh không vuông**.
+
+**(b) `category_id` giữ 0-based, khớp `configs/classes.yaml`.** COCO theo thông lệ đánh từ 1; YOLO từ
+0; mmdet và HF mỗi bên một quy ước `label2id`. Lệch một đơn vị thì **mọi AP per-class dịch sang lớp
+bên cạnh** trong khi mAP toàn cục vẫn trông hợp lý. Test khẳng định ánh xạ tên lớp ↔ id ở cả GT lẫn
+từng adapter.
+
+**(c) `image_id` = hash ổn định của đường dẫn ảnh, không phải số thứ tự dòng.** Bản đầu nói id ổn định
+"vì bắt nguồn từ thứ tự sắp xếp của file split" — sai ngay cả sau mục 3.6, vì thứ tự dòng đổi khi
+split đổi. Hash đường dẫn thì độc lập với thứ tự.
+
+Adapter lọc theo `score_threshold` và cắt ở `max_det`, không làm gì thêm.
+
+### 5.3 Ground truth dùng chung và cache
+
+`coco.py` chuyển nhãn YOLO của một split thành COCO GT, cache tại
+`data/splits/coco_{split}__{split_sha8}.json`. **Tên cache mang hash của split** — chạy lại `make
+split` với seed khác thì cache cũ không bao giờ bị đọc nhầm. Bản đầu cache theo tên split trần và
+không nhắc gì tới invalidation; trong một tài liệu mà toàn bộ mục đích là khả năng so sánh, đó là chỗ
+hụt nghiêm trọng nhất.
+
+### 5.4 Ba adapter
 
 | Adapter | Ghi chú |
 |---|---|
-| `ultralytics` | YOLO và RT-DETR. Chuyển từ code hiện có. Callback log metrics theo epoch giữ nguyên |
-| `mmdet` | Cần `coco.py` sinh COCO GT (chính là TODO đang ghi ở `configs/train_sparse_rcnn.yaml`). Chạy qua API mmdet, parse log của nó thành `train_metrics.jsonl` |
-| `hf` | `AutoModelForObjectDetection` + training loop tự viết. Nặng nhất |
+| `ultralytics` | YOLO và RT-DETR. Chuyển từ code hiện có |
+| `mmdet` | Chạy qua API mmdet, parse log của nó thành `train_metrics.jsonl` |
+| `hf` | `AutoModelForObjectDetection` + training loop tự viết. Nặng nhất, ở PR cuối |
 
-### 5.4 Ground truth dùng chung
+> Vòng review thứ hai đề nghị cắt hẳn adapter `hf` vì "không họ kiến trúc nào chỉ HF mới mở khoá
+> được". Lập luận đó không đúng: DINO (detection) có trong mmdet, nhưng **DINOv2 và backbone
+> ViT/timm thì không** — và đó là phần đã được chọn tường minh khi chốt phạm vi. Giữ.
 
-`coco.py` chuyển nhãn YOLO của một split thành COCO GT **một lần**, cache tại
-`data/splits/coco_{split}.json`. Mọi mô hình được chấm trên đúng file đó. Hash của file GT được ghi
-vào manifest.
-
-### 5.5 Schema bắt buộc của `train_metrics.jsonl`
-
-Mỗi framework đặt tên loss khác nhau: YOLO cho `box/cls/dfl_loss`, RT-DETR cho `giou/cls/l1_loss`,
-mmdet và HF lại khác nữa. Nếu không ép schema chung thì các luật R5, R6, R7 sẽ **âm thầm không chạy**
-trên adapter nào quên ghi trường chúng cần — đúng loại lỗi tệ nhất.
-
-Mỗi dòng bắt buộc có:
+### 5.5 Schema `train_metrics.jsonl`
 
 ```json
-{"epoch": 12, "val_map50": 0.331, "losses": {"box_loss": 1.42, "cls_loss": 0.88}}
+{"epoch": 12, "val_map50": 0.331, "losses": {"box_loss": 1.42}}
 ```
 
-`epoch` và `val_map50` là bắt buộc; `losses` là dict tự do. Adapter thiếu trường bắt buộc thì test
-fail — đây là điều kiện nghiệm thu của mỗi adapter, không phải khuyến nghị.
+`epoch` và `val_map50` **bắt buộc**, cưỡng chế bằng test nghiệm thu của từng adapter. `losses` **tuỳ
+chọn, dict tự do** — bản vá trước ép schema loss xuyên framework chỉ để phục vụ đúng một luật phản
+biện (phát hiện overfit), mà luật đó đã bị cắt (mục 8). Ép chuẩn hoá tên loss trên ba framework để
+nuôi một luật không tồn tại là chi phí thuần.
 
-**`val_map50` ở đây là số của framework, không phải của evaluator chung.** Nó chỉ dùng để chẩn đoán
-hội tụ (R5/R6/R7) và vẽ đường cong. **Không được** đưa lên bảng so sánh hay trích dẫn ở bất kỳ đâu
-— mọi con số công bố đều đến từ mục 6. Câu này phải xuất hiện cả trong docstring của
-`train_metrics.jsonl` writer, vì sáu tháng nữa sẽ có người định trích nhầm nó.
+**`val_map50` ở đây là số của framework, không phải của evaluator chung.** Chỉ dùng để chẩn đoán hội
+tụ và vẽ đường cong. **Không được** đưa lên bảng so sánh hay trích dẫn ở bất kỳ đâu. Câu này phải nằm
+trong docstring của writer.
 
 ## 6. Evaluator dùng chung
 
-Module `src/spinexr/experiments/evaluate.py` nhận `(coco_gt.json, predictions.json)` và không biết
-framework nào đã tạo ra predictions.
+`src/spinexr/experiments/evaluate.py` nhận `(coco_gt.json, predictions.json)` và không biết framework
+nào tạo ra predictions. Đây là hạt nhân của cả tài liệu, khoảng 220 dòng.
 
-### 6.1 Chỉ số cốt lõi (pycocotools COCOeval)
-
-`mAP@0.5`, `mAP@0.5:0.95`, per-class `AP50` / `AP75`, `AP_small` / `AP_medium` / `AP_large`, `AR@100`.
+**Chỉ số cốt lõi (pycocotools COCOeval):** `mAP@0.5`, `mAP@0.5:0.95`, per-class `AP50`/`AP75`,
+`AP_small`/`AP_medium`/`AP_large`, `AR@100`.
 
 Lý do dùng pycocotools chứ không lấy số của framework: con số 33.15% của MICCAI 2021 là COCO-style
-AP@0.5. Ultralytics tính mAP khác (nội suy 101 điểm so với trapezoid, matching IoU khác). Code hiện
-tại lấy số của Ultralytics rồi so với số COCO của bài báo — một sai lệch âm thầm. Dùng pycocotools
-là so đúng thước đo.
+AP@0.5. Ultralytics tính khác (nội suy 101 điểm vs trapezoid, matching IoU khác). Code hiện tại lấy
+số Ultralytics rồi so với số COCO của bài báo — một sai lệch âm thầm.
 
-### 6.2 Phân tích lỗi
+**Phân tích lỗi — ba đầu ra, tất cả ở PR 2:**
 
-| Đầu ra | Câu hỏi nó trả lời | PR |
-|---|---|---|
-| Confusion matrix có cột `background` | Lớp nào đang bị nuốt thành nền? Đây đúng là failure mode đã ghi nhận: 71-93% lesion hiếm biến thành background trong khi mAP toàn cục vẫn đẹp | 3 |
-| FN theo bucket diện tích bbox (small/medium/large) | Thước đo trực tiếp cho giả thuyết của P2 head. Không có nó thì "P2 giúp vật thể nhỏ" chỉ là niềm tin | 3 |
-| P/R per-class tại ngưỡng vận hành | mAP là số để báo cáo; P/R tại ngưỡng triển khai là số bác sĩ thực sự gặp | 3 |
-| Phân loại FP kiểu TIDE: `Cls` / `Loc` / `Both` / `Dupe` / `Bkg` | Model sai vì không thấy, hay thấy mà gọi nhầm tên? Hai bệnh, hai cách chữa | 4 |
+| Đầu ra | Câu hỏi nó trả lời |
+|---|---|
+| Confusion matrix có cột `background` | Lớp nào đang bị nuốt thành nền? Đúng failure mode đã ghi nhận: 71-93% lesion hiếm biến thành background trong khi mAP toàn cục vẫn đẹp |
+| FN theo bucket diện tích bbox | Thước đo trực tiếp cho giả thuyết của P2 head. Không có nó thì "P2 giúp vật thể nhỏ" chỉ là niềm tin |
+| P/R per-class tại ngưỡng vận hành | mAP là số để báo cáo; P/R tại ngưỡng triển khai là số bác sĩ thực sự gặp |
 
-TIDE nằm ở PR riêng vì đây là **khối code thuật toán mới lớn nhất của cả dự án** (~200 dòng, nhiều
-ca biên trong việc gán FP vào đúng loại). Ba dòng đầu bảng đủ để REPORT.md có giá trị ngay; TIDE
-trượt tiến độ cũng không chặn gì.
+**Phân loại FP kiểu TIDE bị cắt.** Nó là khối thuật toán mới lớn nhất của dự án (~200 dòng, nhiều ca
+biên), đồng thời là hạng mục **ít làm đổi quyết định nhất**: failure mode đã biết là lesion hiếm rơi
+vào background, mà confusion matrix cộng P/R per-class đã nói ra điều đó *và* nói ra cách chữa (loss
+weighting, ROI crop — đã có sẵn trong escalation path của `configs/train_yolo11s_p2.yaml`). Nếu sau
+này thực sự cần: `pip install tidecv`, đừng tự viết.
 
-### 6.3 Định dạng đầu ra
-
-`eval/{split}_metrics.json`, có `schema_version` và `protocol_version`, key sắp xếp cố định để
+`eval/{split}_metrics.json` có `schema_version` và `protocol_version`, key sắp xếp cố định để
 `git diff` giữa hai run đọc được bằng mắt.
 
 ## 7. REPORT.md
 
-Bảy mục, sinh bằng jinja2 từ `templates/report.md.j2`.
+Sinh bằng f-string và `textwrap`, khoảng 110 dòng, **không dùng jinja2** — một dependency lõi mới và
+một file template sống tách khỏi code điền nó, để đổi lấy đúng con số không lợi ích ở quy mô này.
 
-1. **Header** — run id, giả thuyết lấy từ `meta.hypothesis`, trạng thái, protocol version
-2. **Config diff so với cha** — chỉ in thứ đã đổi so với config mà nó `extends`. Đọc năm dòng là
-   biết thí nghiệm này thay đổi cái gì
-3. **Provenance** — commit, dirty flag, hash split, GPU, phiên bản thư viện, `detection_postprocess`
-4. **Kết quả** — bảng global và per-class, kèm cột Δ so với thí nghiệm ở `meta.baseline`
-5. **Plots** — tối đa 4 biểu đồ tổng hợp: PR curve, AP per-class, loss + val mAP theo epoch,
-   confusion matrix. Ép metadata tất định (`matplotlib` không nhét timestamp) để regenerate không
-   sinh blob mới khi hình không đổi
+Sáu mục:
+
+1. **Header** — run id, `meta.hypothesis`, status, protocol version
+2. **Config của thí nghiệm** — in nguyên văn file `experiments/E00x.yaml` (8-15 dòng). Với chuỗi cha
+   đơn thì file đó **chính là diff** so với cha; không cần bộ so sánh config đã resolve
+3. **Provenance** — commit, dirty, hash split, GPU, phiên bản thư viện
+4. **Kết quả** — bảng global và per-class, cột Δ so với thí nghiệm ở `meta.baseline`
+5. **Plots** — đúng hai file: confusion matrix và AP per-class. Đường loss và đường val mAP đi lên
+   W&B, vốn đã có trong stack và đã có run id liền mạch. Cắt luôn yêu cầu "ép metadata matplotlib tất
+   định" — yêu cầu đó chỉ tồn tại *vì* đã quyết commit ảnh nhị phân, và debug tính tất định của
+   matplotlib trên Windows là việc tốn công ít thu hoạch
 6. **Phản biện tự động** — mục 8
-7. **Ghi chú của người** — nằm giữa `<!-- BEGIN HUMAN -->` và `<!-- END HUMAN -->`
 
-Sinh lại report **phải bảo toàn** khối ghi chú tay. Đây là hành vi bắt buộc, có test riêng.
+Ghi chú của người nằm ở `NOTES.md` riêng (mục 3.2). `report` ghi đè REPORT.md không cần suy nghĩ.
 
-## 8. Phản biện tự động
+## 8. Phản biện tự động — sáu luật
 
 | # | Luật | Mức | Ý nghĩa |
 |---|---|---|---|
-| R1 | `eval:` lệch hằng số `protocol.py`, hoặc protocol version khác baseline đang so | FAIL | `NOT COMPARABLE`, không xếp chung bảng |
-| R2 | Hash split khác mốc chuẩn | FAIL | Dữ liệu đổi giữa chừng, mọi so sánh vô hiệu |
-| R3 | Có class `AP50 < 0.3` | WARN | Liệt kê tên class |
-| R4 | Trên 50% GT của một class rơi vào background | FAIL | Class sụp đổ, mAP toàn cục đang che giấu |
-| R5 | Best epoch dưới 20% lịch trình | WARN | LR quá cao hoặc schedule thừa |
-| R6 | Best epoch là epoch cuối | WARN | Chưa hội tụ, nên tăng epochs |
-| R7 | val mAP giảm từ 5 epoch liên tiếp khi train loss vẫn giảm | WARN | Overfit |
-| R8 | \|Δ mAP50 so với baseline\| nhỏ hơn độ lệch giữa các seed | NOTE | Chưa kết luận được, cần chạy seed thứ hai |
-| R9 | Git working tree dirty lúc train | WARN | Run này không tái lập được |
+| C1 | Hai run đem so nhau có `splits_sha256` khác nhau | FAIL | Đo trên dữ liệu khác nhau, so sánh vô hiệu |
+| C2 | Trên 50% GT của một class rơi vào background | WARN | Class sụp đổ, mAP toàn cục đang che giấu |
+| C3 | Best epoch dưới 20% lịch trình | WARN | LR quá cao hoặc schedule thừa |
+| C4 | Best epoch là epoch cuối | WARN | Chưa hội tụ, nên tăng epochs |
+| C5 | \|Δ mAP50 so với baseline\| nhỏ hơn độ lệch giữa các seed | NOTE | Chưa kết luận được, cần seed thứ hai |
+| C6 | Thí nghiệm này đã chấm trên `test` quá một lần | WARN | Xem bên dưới |
 
-R8 là luật quan trọng nhất về mặt khoa học. "Hơn baseline 0.4 điểm phần trăm" là vô nghĩa nếu chưa
-biết dao động giữa các seed là bao nhiêu. Layout mới làm việc chạy nhiều seed thành gần như miễn
-phí: cùng config, đổi `train.seed`, ra run id khác, không cần thêm hạ tầng gì.
+Khoảng 80 dòng, nằm trong `report.py` (nó là khách hàng duy nhất). Không có framework `Verdict`
+pluggable, không có chữ ký thống nhất cho "rule plugin" — không ai viết plugin luật.
 
-**Nguồn của "mốc chuẩn" trong R2.** `configs/base/data_default.yaml` giữ trường
-`expected_splits_sha256` (git-tracked, vì `data/splits/split_info.json` bị gitignore nên không dùng
-được). R2 so hash trong manifest với trường này. Nếu trường còn `null` (lần đầu tiên) thì R2 cho
-NOTE "chưa đặt mốc" kèm hash đo được, để người chạy dán vào config và chốt mốc — không phải FAIL.
+**C6 là luật quan trọng nhất và là luật mới.** Không có gì trong bản trước ngăn việc chấm cả 30 kiến
+trúc lên tập test chính thức 2077 ảnh rồi chọn cái cao nhất — làm vậy thì **đó không còn là tập test**,
+mà là tập val thứ hai, và con số công bố bị thổi phồng. Nó cũng phá luôn phép so với MICCAI 2021, vốn
+báo cáo 33.15% trên tập test dùng đúng một lần. Cơ chế giữ ở mức ngu nhất có thể: `manifest`
+`test_eval_count` đếm lên mỗi lần `eval --split test`, C6 đọc con số đó. Chọn model vẫn phải dựa trên
+`val`.
 
-**Nguồn của "độ lệch giữa các seed" trong R8.** Lấy từ các run cùng `meta.name`, cùng protocol
-version, quét được từ các manifest. Dưới hai seed thì chưa ước lượng được phương sai, R8 cho NOTE
-"chưa có ước lượng phương sai — cần chạy seed thứ hai trước khi kết luận". Từ hai seed trở lên thì
-so `|Δ|` với độ lệch chuẩn gộp của nhóm baseline và nhóm challenger.
+**C5 lấy phương sai từ các run cùng `meta.name`, cùng protocol version**, quét từ manifest. Dưới hai
+seed thì in "chưa có ước lượng phương sai — cần seed thứ hai". Ở 10-20 giờ một run trên một 4060,
+phần lớn thời gian nó sẽ in đúng câu đó — trung thực và đáng in, nhưng là một chuỗi ký tự, không phải
+một hệ thống.
 
-Mỗi luật là một hàm thuần nhận `(metrics, manifest, train_metrics, all_manifests)` và trả về
-`Verdict(level, message)`. Mỗi luật có một test riêng với metrics giả.
+**Đã cắt bốn luật khỏi bản trước:**
+- *Trôi lệch giao thức* — chết theo mục 4.4, không còn gì để trôi.
+- *Class nào có AP50 < 0.3* — với lệch 46× thì luật này kêu ở **100% số run, mãi mãi**. Cảnh báo có
+  tần suất bắn 100% không phải cảnh báo, mà là bảng per-class ngay phía trên đọc lại thành câu.
+- *Overfit (val mAP giảm 5 epoch liên tiếp)* — `patience: 25` đã xử lý, đường loss đã cho thấy, và nó
+  là khách hàng duy nhất của schema loss xuyên framework ở mục 5.5.
+- *Working tree dirty* — `run_id` đã kết thúc bằng `-dirty` và manifest đã có `git_dirty: true`. Luật
+  đọc một boolean rồi in lại chính boolean đó là nghi thức.
 
-## 9. Registry dẫn xuất và LEADERBOARD.md
+Và *class sụp đổ vào background* hạ từ FAIL xuống WARN: nó sẽ bắn ở phần lớn run đầu, mà để FAIL thì
+sẽ dạy team bỏ qua FAIL — làm hỏng C1, cái FAIL duy nhất không được phép bỏ qua.
 
-Bản đầu của spec này có `experiments/registry.jsonl` append-only, git-tracked. Đó là một **máy sinh
-merge conflict**: năm người trên năm nhánh cùng append vào một file thì xung đột mỗi lần merge.
+## 9. LEADERBOARD.md
 
-Bỏ hẳn file đó. Registry được **dựng bằng cách quét `experiments/runs/*/manifest.json`**. Không còn
-file chia sẻ có thể ghi nào. `LEADERBOARD.md` là thứ dẫn xuất hoàn toàn — xung đột thì chạy lại
-`leaderboard` chứ không merge tay.
+Dựng bằng cách **quét `experiments/runs/*/manifest.json`** rồi đọc `eval/val_metrics.json` tương ứng.
+Không có file registry nào. Bản đầu có `experiments/registry.jsonl` append-only git-tracked — một máy
+sinh merge conflict cho năm người trên năm nhánh. Không còn file chia sẻ có thể ghi thì không còn
+xung đột; `LEADERBOARD.md` là thứ dẫn xuất hoàn toàn, xung đột thì chạy lại chứ không merge tay.
 
 ```
 ## Protocol version 1
 
-| Experiment            | Seeds | mAP@0.5        | Δ vs baseline | So sánh được? | Report |
-|-----------------------|-------|----------------|---------------|---------------|--------|
-| sparse_rcnn_r50       | 1     | 0.3315         | —  (baseline) | ✅            | [→]    |
-| yolo11s_p2_baseline   | 3     | 0.358 ± 0.011  | +2.65 pp      | ✅            | [→]    |
-| rtdetr_l              | 1     | 0.341          | +0.95 pp      | ✅            | [→]    |
-| yolo11s_p2_tta        | 1     | 0.402          | —             | ❌ R1         | [→]    |
+| Experiment            | Seeds | mAP@0.5        | Δ vs baseline | Ghi chú | Report |
+|-----------------------|-------|----------------|---------------|---------|--------|
+| sparse_rcnn_r50       | 1     | 0.3315         | — (baseline)  |         | [→]    |
+| yolo11s_p2_baseline   | 3     | 0.358 ± 0.011  | +2.65 pp      |         | [→]    |
+| rtdetr_l              | 1     | 0.341          | +0.95 pp      | C5      | [→]    |
+| yolo11s_p2_mixup015   | 1     | —              | —             | presumed dead | [→] |
 
 _[published — chưa tái lập]_ Sparse R-CNN, Cao et al. MICCAI 2021: mAP@0.5 = 33.15%
 ```
 
-Gom nhóm theo `meta.name`; từ hai seed trở lên hiện `mean ± std`. **Mỗi protocol version một bảng
-riêng.** Run vi phạm R1 hoặc R2 vẫn hiện nhưng bị đánh dấu và không được xếp hạng — thấy được mà
-không lừa được ai.
+Dòng cuối là một chuỗi hằng trong `leaderboard.py`. Bản đầu đề xuất `configs/base/reference_baselines.yaml`
+— một file YAML, một loader và một schema để chứa một con số và một trích dẫn.
 
-Baseline Sparse R-CNN chỉ chạy được ở giai đoạn cuối, nên trước đó cột Δ sẽ trống.
-`configs/base/reference_baselines.yaml` giữ con số 33.15% kèm trích dẫn, hiển thị ở dòng riêng gắn
-nhãn `[published — chưa tái lập]`. Có mốc để so ngay mà không giả vờ rằng ta đã tự đo được nó.
+**Phân giải `meta.baseline`:** từ hai seed trở lên thì so **trung bình với trung bình**; một seed thì
+lấy **run mới nhất**. Bản trước viết "run tốt nhất" — sai về thống kê: lấy best-of-N cho baseline mà
+lấy trung bình cho challenger là so sánh thiên vị, đúng loại lỗi tài liệu này tự nhận sinh ra để chặn.
 
-## 10. CLI
-
-Một entry point duy nhất, `scripts/experiment.py`:
+## 10. CLI — bốn lệnh
 
 ```bash
-python scripts/experiment.py run --config configs/experiments/E002.yaml
-python scripts/experiment.py run --config configs/experiments/E002.yaml --seed 43
-python scripts/experiment.py run --config configs/experiments/E002.yaml --dry-run
+python scripts/experiment.py run --config configs/experiments/E002.yaml [--seed 43] [--dry-run]
 python scripts/experiment.py run --resume <run_id>
-python scripts/experiment.py eval    --run <run_id> --split test
-python scripts/experiment.py report  --run <run_id>
-python scripts/experiment.py compare --runs <A> <B> <C>
+python scripts/experiment.py eval   --run <run_id> --split test
+python scripts/experiment.py report --run <run_id>
 python scripts/experiment.py leaderboard
-python scripts/experiment.py list --framework mmdet --status done
 ```
 
-`--dry-run` resolve config, chạy validate, in ra YAML đã merge, không tốn GPU. Dùng nhiều nhất khi
-đang nặn hàng loạt biến thể.
+Bản đầu có tám lệnh con. Cắt `compare` (in ra bảng mà leaderboard đã render từ cùng dữ liệu) và
+`list` (lọc thư mục có tên đã chứa sẵn tên thí nghiệm — `ls experiments/runs/` cộng với mắt là đủ).
+`eval` và `report` **phải** tách khỏi `run` để sinh lại không cần train lại; đó là nhu cầu thật.
 
-`--resume <run_id>` ghi tiếp vào đúng run dir cũ thay vì tạo run mới, và nối lại **cùng một W&B
-run** (logic giữ `wandb_id` liền mạch trong `train.py` hiện tại phải được mang sang, không viết
-lại). Train nhiều giờ trên RTX 4060 8GB mà mất resume là mất thật.
+`--resume <run_id>` ghi tiếp vào run dir cũ và nối lại **cùng một W&B run** — mang nguyên logic giữ
+`wandb_id` trong `src/spinexr/training/train.py` sang, đừng viết lại: đoạn đó đã xử lý đúng cái bẫy
+`resume="allow"` không kèm id. **Resume ở commit khác thì từ chối**, trừ khi có cờ tường minh; run_id
+khai một sha, mà các epoch sau lại do code khác sinh ra, là một lỗ hổng tái lập trong chính tài liệu
+lấy tái lập làm mục đích.
 
-`compare` in bảng ra stdout và không ghi file — nó là công cụ tra cứu nhanh. Bảng bền vững duy nhất
-là `LEADERBOARD.md`.
+`run.py` sở hữu vòng đời W&B (`init` / `finish` / ghi `wandb_run_id`); adapter chỉ log vào run đang mở.
 
-**Sở hữu vòng đời W&B thuộc về `run.py`, không phải adapter.** `run.py` gọi `wandb.init` / `finish`
-và ghi `wandb_run_id` vào manifest; adapter chỉ log vào run đang mở. Để adapter tự làm thì ba
-adapter lặp cùng một đoạn code và sẽ lệch nhau.
-
-Makefile rút gọn: thêm `make exp CONFIG=...` và `make leaderboard`; giữ `make sanity`,
-`make preflight`, `make lint`, `make test`, toàn bộ nhóm data và deploy; xoá `train`, `train-list`,
-`train-baseline`, `train-yolo11s-p2`, `train-rt-detr`, `eval`.
-
-Chế độ `--prototype` cũ (smoke 500 ảnh) không còn là một cờ mà trở thành
-`configs/experiments/E000_smoke.yaml` — cùng một cơ chế với mọi thí nghiệm khác, không phải đường
-code riêng.
+Makefile: thêm `make exp CONFIG=...` và `make leaderboard`; giữ `sanity`, `preflight`, `lint`, `test`,
+nhóm data và deploy; xoá `train`, `train-list`, `train-baseline`, `train-yolo11s-p2`, `train-rt-detr`,
+`eval`.
 
 ## 11. Migration
 
 ### Xoá
+`scripts/train.py` · `scripts/evaluate.py` · `src/spinexr/training/` · `configs/train_{yolo11s_p2,rt_detr,sparse_rcnn}.yaml` · sáu target Makefile · `compute_image_oversample_factors()` (mục 3.6)
 
-- `scripts/train.py`
-- `scripts/evaluate.py`
-- `src/spinexr/training/` (cả ba file)
-- `configs/train_yolo11s_p2.yaml`, `configs/train_rt_detr.yaml`, `configs/train_sparse_rcnn.yaml`
-- Sáu target trong `Makefile`
+Ba file config cũ chứa nhiều comment giải thích *vì sao* chọn từng hyperparameter — lý do `freeze: 10`
+dựa trên phân bố lớp hiếm, lý do bỏ mixup với P2 head. **Toàn bộ phần chữ đó chuyển nguyên vẹn** sang
+`configs/models/*.yaml` và `configs/base/aug_medical.yaml`. Điều kiện nghiệm thu của PR 1, không phải
+việc tuỳ nghi — lập luận đó không tái dựng lại được.
 
-Ba file config cũ chứa nhiều comment giải thích *vì sao* chọn từng hyperparameter — ví dụ lý do
-`freeze: 10` dựa trên phân bố lớp hiếm, hay lý do bỏ mixup với P2 head. **Toàn bộ phần chữ đó
-chuyển nguyên vẹn** sang `configs/models/*.yaml` và `configs/base/aug_medical.yaml`. Không mất dòng
-nào. Đây là điều kiện nghiệm thu của PR 2, không phải việc tuỳ nghi.
+`visualize_predictions` **không bị xoá mà chuyển** thành `plots.py::save_qualitative_samples`, ghi vào
+`qualitative/`. Với một dự án ảnh y tế, nhìn ảnh sai thật là công cụ phân tích giá trị nhất.
 
-Tương tự, `visualize_predictions` trong `scripts/evaluate.py` **không bị xoá mà được chuyển** thành
-`plots.py::save_qualitative_samples`, ghi vào `qualitative/`. Đây là công cụ phân tích giá trị nhất
-cho một dự án ảnh y tế; bản đầu của spec bỏ sót nó.
-
-### Thêm
-
+### Thêm — bảy module
 ```
 src/spinexr/experiments/
 ├── __init__.py
-├── protocol.py     # PROTOCOL_VERSION + hằng số giao thức
-├── config.py       # extends, deep-merge, validate, kiểm tra giao thức
-├── run.py          # RunDir, sinh run_id, manifest, vòng đời W&B
-├── coco.py         # YOLO → COCO GT, cache
-├── evaluate.py     # pycocotools + phân tích lỗi
-├── critique.py     # R1..R9
-├── report.py       # jinja2 → REPORT.md, bảo toàn khối ghi chú tay
-├── plots.py        # biểu đồ tổng hợp + ảnh định tính (vào qualitative/)
-├── registry.py     # quét manifest → LEADERBOARD.md
+├── config.py       # chuỗi extends, deep-merge, G1
+├── run.py          # RunDir, run_id, manifest, PROTOCOL, vòng đời W&B
+├── coco.py         # YOLO → COCO GT, cache theo hash split
+├── evaluate.py     # pycocotools + confusion matrix + FN buckets + P/R
+├── report.py       # REPORT.md bằng f-string + sáu luật phản biện
+├── plots.py        # 2 biểu đồ + ảnh định tính (vào qualitative/)
+├── leaderboard.py  # quét manifest → LEADERBOARD.md
 └── adapters/
-    ├── __init__.py # registry + @register
-    ├── base.py     # Protocol
-    ├── ultralytics.py
-    ├── mmdet.py
-    └── hf.py
-scripts/experiment.py
-templates/report.md.j2
-configs/{base,models,experiments}/
-experiments/.gitignore
+    ├── __init__.py # Protocol + @register
+    ├── ultralytics.py · mmdet.py · hf.py
+scripts/experiment.py · configs/{base,models,experiments}/ · experiments/.gitignore
 ```
 
 ### Sửa
 
 | File | Thay đổi |
 |---|---|
+| `src/spinexr/data/splitter.py` + `scripts/split_dataset.py` | Gỡ oversampling (mục 3.6) |
 | `src/spinexr/constants.py` | `RUNS_DIR` → `EXPERIMENTS_DIR` |
 | `scripts/sanity_overfit.py` | Output sang `experiments/_sanity/` |
-| `tests/test_pipeline_preflight.py` | Viết lại quanh API mới |
 | `src/modal_app/app.py` | Đường dẫn weights mặc định ở dòng 338 |
-| `.gitignore` | Thêm `results/` (vá lỗi tiềm ẩn mục 3.3, làm ngay ở PR 1); bỏ `runs/` chặn tất cả; thêm rule hẹp cho `experiments/` |
-| `pyproject.toml` | `pycocotools`, `matplotlib`, `jinja2` chuyển từ dev sang core; thêm extras `mmdet`, `hf` |
-| `docs/training.md`, `docs/config.md`, `docs/metrics.md`, `docs/train_yaml_explained.md`, `docs/smoke_test.md` | Cập nhật theo layout mới |
-| `README.md` | Mục 4 và mục 6 |
+| `.gitignore` | Bỏ `runs/` chặn tất cả; thêm rule hẹp cho `experiments/`. (`results/` đã xong ở `ca73521`) |
+| `pyproject.toml` | `pycocotools` + `matplotlib` từ dev sang core; thêm extras `mmdet`, `hf`. **Không thêm jinja2** |
+| 5 file `docs/*.md` + `README.md` §4, §6 | Cập nhật theo layout mới |
 
-Không có run nào tồn tại trên đĩa (`runs/` chưa được tạo), nên không phải migrate dữ liệu cũ.
+**`tests/test_pipeline_preflight.py` là hạng mục riêng, không phải một ô trong bảng: 390 dòng phải
+viết lại quanh API mới.** Đây là khối công việc ẩn lớn nhất của cả migration; nó cần người phụ trách
+và một dòng riêng trong kế hoạch.
+
+Không có run nào tồn tại trên đĩa, nên không phải migrate dữ liệu cũ.
 
 ## 12. Test
 
 | Module | Test then chốt |
 |---|---|
-| `protocol.py` + `config.py` | `eval_protocol.yaml` lệch hằng số thì lỗi lúc load; chuỗi `extends` nhiều tầng; thứ tự ưu tiên khi merge; khoá lạ báo lỗi; phát hiện vòng lặp `extends` |
-| `run.py` | Định dạng run_id (kể cả hậu tố `-dirty`); các trường của manifest; không bao giờ ghi đè; resume ghi tiếp đúng run dir và nối lại đúng W&B run |
-| `coco.py` | Chuyển đổi YOLO sang COCO trên nhãn tổng hợp; `image_id` ổn định giữa các lần chạy |
-| `evaluate.py` | GT và pred tổng hợp có đáp án biết trước: pred hoàn hảo cho 1.0, không pred cho 0.0, trường hợp IoU biên 0.5 |
-| `critique.py` | Mỗi luật R1–R9 một test với metrics giả |
-| `report.py` | Sinh lại report không xoá khối ghi chú tay |
-| `registry.py` | Quét manifest; gom nhóm seed; render `mean ± std`; tách bảng theo protocol version |
-| `adapters/*` | Mỗi adapter phải ghi `train_metrics.jsonl` có đủ `epoch` và `val_map50`; xác nhận `predict` ghi predictions và không trả metrics |
-| Bảo mật dữ liệu | `plots/` không chứa file nào bắt nguồn từ pixel dataset |
+| `config.py` | Chuỗi `extends` nhiều tầng; thứ tự ưu tiên khi merge; khoá lạ báo lỗi; phát hiện vòng lặp |
+| `run.py` | Định dạng run_id kể cả hậu tố `-dirty`; không bao giờ ghi đè; resume ghi tiếp đúng run dir, nối lại đúng W&B run, và **từ chối khi commit đã đổi** |
+| `coco.py` | Ánh xạ tên lớp ↔ `category_id` (quy ước (b)); `image_id` ổn định khi thứ tự dòng đổi (quy ước (c)); cache không bị đọc nhầm khi split đổi |
+| Toạ độ | Round-trip một box đã biết qua letterbox, trên **ảnh không vuông** (quy ước (a)) |
+| `evaluate.py` | GT/pred tổng hợp có đáp án biết trước: pred hoàn hảo → 1.0, không pred → 0.0, IoU biên 0.5 |
+| `report.py` | Sáu luật phản biện trên metrics giả |
+| `leaderboard.py` | Quét manifest; gom nhóm seed; `mean ± std`; tách bảng theo protocol version; render `presumed dead` |
+| `adapters/*` | Mỗi adapter ghi `train_metrics.jsonl` có đủ `epoch` + `val_map50`; `predict` ghi predictions và không trả metrics |
+| Dữ liệu bệnh nhân | `save_qualitative_samples` **từ chối** đích ngoài `qualitative/`; `qualitative/` khớp gitignore |
 
-## 13. Chia PR
+Bỏ mệnh lệnh "mỗi luật một test riêng" — đó là ~250 dòng test nhiều fixture cho ~80 dòng số học.
 
-| PR | Nội dung | Repo còn chạy được sau PR? |
+## 13. Chia PR — ba, không phải năm
+
+| PR | Nội dung | Kết quả kiểm chứng được |
 |---|---|---|
-| 1 | `protocol.py`, `config.py`, `run.py`, khung CLI, `--dry-run`; vá `.gitignore` cho `results/` | Có — đường cũ còn nguyên |
-| 2 | Adapter ultralytics, `coco.py`, evaluator; chạy E001 end-to-end; chuyển `visualize_predictions` sang `plots.py`; xoá `scripts/train.py`, `scripts/evaluate.py`, `src/spinexr/training/` | Có — đường mới thay thế hoàn toàn |
-| 3 | `critique.py`, `report.py`, `registry.py`, leaderboard, confusion matrix + FN theo diện tích | Có |
-| 4 | Phân loại FP kiểu TIDE | Có |
-| 5 | Adapter mmdet (mở khoá baseline Sparse R-CNN) và adapter hf | Có |
+| 1 | `config.py`, `run.py`, `coco.py`, `evaluate.py`, adapter ultralytics, CLI; bỏ oversampling; chuyển `visualize_predictions`. Chỉ xoá đường cũ **sau khi** một run thật đã chạy trọn trên đường mới | E001 train xong và ra metrics COCO |
+| 2 | `report.py` (kèm 6 luật), `plots.py`, `leaderboard.py`, confusion matrix, FN buckets | REPORT.md + LEADERBOARD.md có thật |
+| 3 | Adapter mmdet (mở khoá baseline Sparse R-CNN), rồi adapter hf | Δ so với baseline tái lập được |
 
-Bản đầu gộp TIDE vào PR 3 và gộp hai adapter vào một PR. Tách ra vì TIDE là hạng mục rủi ro tiến độ
-cao nhất, còn HF object detection cần training loop tự viết — không nên để một PR chứa hai khối
-nặng độc lập.
+Bản đầu tách PR 1 chỉ chứa hạ tầng với tiêu chí nghiệm thu là "bộ phân tích config phân tích được" —
+một vòng review không ship được gì ai chạy được, và lỗi thiết kế ở tầng config chỉ lộ ra khi có một
+run thật đi xuyên qua nó. Lát cắt dọc trước.
 
 ## 14. Những gì cố tình không làm
 
-- **Không dùng Hydra.** `@hydra.main` đổi working directory và chiếm quyền CLI, buộc viết lại toàn
-  bộ entry point typer hiện có. Cơ chế `extends` deep-merge chỉ tốn khoảng 40 dòng và dự đoán được.
+- **Không dùng Hydra.** `@hydra.main` đổi working directory và chiếm quyền CLI. Chuỗi cha đơn tốn ~40
+  dòng và dự đoán được.
 - **Không dùng MLflow.** `mlruns/` là cây thư mục hash, không đọc và không diff được bằng mắt trong
   git — đá thẳng vào yêu cầu mỗi mô hình một thư mục review qua PR.
-- **Không tự động tuning hyperparameter.** Sweep là việc riêng, làm sau nếu cần; hạ tầng này không
-  cản trở nó.
-- **Không versioning dataset bằng DVC.** Hash của file split trong manifest đã đủ phát hiện dữ liệu
-  bị đổi, mà không thêm một công cụ nữa cho team năm người.
-- **Không giữ shim tương thích ngược** cho `scripts/train.py`. Không có run cũ, không có người dùng
-  ngoài, giữ shim chỉ tạo hai đường làm cùng một việc.
-- **Không đưa TTA vào giao thức so sánh.** Xem mục 4.4 — ba framework hiện thực TTA khác nhau nên
-  không thể là biến kiểm soát.
+- **Không tự viết TIDE.** Xem mục 6.
+- **Không tự động tuning hyperparameter, không DVC.** Hash split trong manifest đã đủ.
+- **Không giữ shim tương thích ngược** cho `scripts/train.py`.
+- **Không đưa TTA vào giao thức so sánh.** Xem mục 4.4.
 
 ## 15. Nhật ký sửa đổi
 
-**2026-08-28, sau vòng review đầu tiên** — vá 10 phát hiện:
+**Vòng 1 — tìm lỗi đúng/sai.** Giao thức đóng băng chuyển từ YAML sang hằng số; bỏ `tta` và chuyển
+NMS sang `model:`; thêm ranh giới dữ liệu bệnh nhân; ép schema `train_metrics.jsonl`; bỏ
+`registry.jsonl`; `meta.baseline` trỏ tên thí nghiệm; thêm `--resume`; `run.py` sở hữu W&B; tách TIDE
+thành PR riêng; giới hạn số biểu đồ.
 
-1. Giao thức đóng băng chuyển từ YAML sang hằng số trong `protocol.py` + `PROTOCOL_VERSION`; trước
-   đó guardrail tự phá được bằng cách sửa một file (mục 4.4)
-2. Bỏ `tta` khỏi giao thức, chuyển ngưỡng NMS sang `model:` vì nó vô nghĩa với họ DETR (mục 4.4)
-3. Thêm ranh giới dữ liệu bệnh nhân: `plots/` chỉ biểu đồ tổng hợp, `qualitative/` bị gitignore; vá
-   luôn lỗi tiềm ẩn `results/` chưa được gitignore (mục 3.3)
-4. Ép schema bắt buộc cho `train_metrics.jsonl`, kèm cảnh báo `val_map50` là số của framework và
-   không được trích dẫn (mục 5.5)
-5. Bỏ `registry.jsonl`, dựng registry bằng cách quét manifest để tránh merge conflict (mục 9)
-6. `meta.baseline_run` (run id cứng) đổi thành `meta.baseline` (tên thí nghiệm) (mục 4.2)
-7. Thêm `run --resume` và yêu cầu mang nguyên logic nối W&B run (mục 10)
-8. Chỉ định `run.py` sở hữu vòng đời W&B, không phải adapter (mục 10)
-9. Tách TIDE thành PR riêng vì là hạng mục rủi ro tiến độ cao nhất (mục 6.2, 13)
-10. Giới hạn 4 biểu đồ, ép metadata tất định để tránh phình git (mục 7)
+**Vòng 2 — tìm chỗ thừa, và tìm nốt chỗ sai còn lại.** Vòng 1 vá đúng hướng nhưng để lại quá nhiều
+guardrail canh guardrail: ước tính ~6000 dòng hạ tầng cho 20-60 run, gấp 3-4 lần phần khoa học nó phục
+vụ, do năm sinh viên vừa xây vừa phải train model.
 
-Kèm hai sửa nhỏ: `--prototype` trở thành `E000_smoke.yaml`, và run `failed` vẫn sinh REPORT.md.
+Cắt: `eval_protocol.yaml` + namespace `eval:` + G2 + luật trôi lệch giao thức (ba biểu diễn của hai
+con số) · bốn luật phản biện · yêu cầu `losses` bắt buộc · jinja2 và cơ chế bảo toàn khối ghi chú tay
+· `describe_postprocess()` · `metrics_summary` · `coco_gt_sha256` · `git.branch` ·
+`reference_baselines.yaml` · `expected_splits_sha256` · TIDE · `compare` và `list` · PR 1 độc lập ·
+test "plots không chứa pixel dataset" (không kiểm chứng được) · đa kế thừa trong `extends:` ·
+`status: killed` (không thể ghi được).
+
+Sửa sai: **bỏ oversampling ngoại tuyến** (P8 — lỗ hổng lớn nhất của cả tài liệu, phát hiện ở vòng
+này) · chốt ba quy ước toạ độ / `category_id` / `image_id` · cache COCO theo hash split · `meta.baseline`
+so trung bình với trung bình thay vì best-of-N · `--resume` từ chối khi commit đổi ·
+`data.limit_train_images` cho `E000_smoke` · thêm C6 kỷ luật tập test · `test_pipeline_preflight.py`
+390 dòng tách thành hạng mục riêng · mục 3.3 lạc hậu (`results/` đã vá ở `ca73521`).
+
+Giữ nguyên bất chấp đề nghị cắt: **adapter HuggingFace** — DINOv2 và backbone ViT/timm không có trong
+Ultralytics lẫn mmdet, và đây là phạm vi đã chốt tường minh.
+
+Kết quả: 10 module → 7, 9 luật → 6, 8 lệnh CLI → 4, 5 PR → 3, và bỏ được một dependency lõi.
