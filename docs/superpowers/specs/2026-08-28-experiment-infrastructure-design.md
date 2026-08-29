@@ -183,9 +183,19 @@ lớp chuyển sang **loss weighting / focal loss khai báo trong config của t
 framework đều có. Một đường dữ liệu duy nhất cho mọi adapter, và đòn bẩy cân bằng lớp trở thành một
 trục thí nghiệm tường minh thay vì một hiệu ứng phụ ẩn trong định dạng file.
 
-Đây là thay đổi duy nhất chạm vào data pipeline, và là **mở rộng phạm vi có chủ đích** so với bản
-đầu. Nó rẻ vì chưa có run nào tồn tại để làm mất giá trị. `compute_image_oversample_factors()` và
-phần `train_oversample_summary` của `split_info.json` bị gỡ; hash split thay đổi, đó là điều mong đợi.
+**Cách thực hiện rẻ hơn nhiều so với dự tính ban đầu.** `scripts/split_dataset.py` đã có sẵn cờ
+`--max-oversample`, và docstring của `compute_image_oversample_factors()` ghi rõ "Pass `max_dup=1` to
+disable oversampling entirely". Nên việc cần làm chỉ là **đổi giá trị mặc định từ 8 xuống 1** — không
+xoá hàm, không xoá bốn test của nó, không mất phần docstring giải thích vì sao chọn sqrt thay vì
+tuyến tính.
+
+Giữ lại hàm còn đúng hơn về mặt thiết kế: mục tiêu không phải là cấm oversampling mà là **không để nó
+bật ngầm và chỉ tác dụng lên một framework**. Mặc định tắt thì cả ba adapter thấy cùng một dữ liệu;
+ai muốn nghiên cứu oversampling vẫn bật được tường minh, và khi đó `splits_sha256` đổi nên C1 sẽ chặn
+việc đem run đó so với run không bật.
+
+Đây là thay đổi duy nhất chạm vào data pipeline. Nó rẻ vì chưa có run nào tồn tại để làm mất giá trị.
+Hash split thay đổi, đó là điều mong đợi.
 
 ## 4. Config composition
 
@@ -506,7 +516,9 @@ nhóm data và deploy; xoá `train`, `train-list`, `train-baseline`, `train-yolo
 ## 11. Migration
 
 ### Xoá
-`scripts/train.py` · `scripts/evaluate.py` · `src/spinexr/training/` · `configs/train_{yolo11s_p2,rt_detr,sparse_rcnn}.yaml` · sáu target Makefile · `compute_image_oversample_factors()` (mục 3.6)
+`scripts/train.py` · `scripts/evaluate.py` · `src/spinexr/training/` · `configs/train_{yolo11s_p2,rt_detr,sparse_rcnn}.yaml` · sáu target Makefile
+
+(`compute_image_oversample_factors()` **không** bị xoá — chỉ đổi mặc định, xem mục 3.6.)
 
 Ba file config cũ chứa nhiều comment giải thích *vì sao* chọn từng hyperparameter — lý do `freeze: 10`
 dựa trên phân bố lớp hiếm, lý do bỏ mixup với P2 head. **Toàn bộ phần chữ đó chuyển nguyên vẹn** sang
@@ -537,7 +549,7 @@ scripts/experiment.py · configs/{base,models,experiments}/ · experiments/.giti
 
 | File | Thay đổi |
 |---|---|
-| `src/spinexr/data/splitter.py` + `scripts/split_dataset.py` | Gỡ oversampling (mục 3.6) |
+| `scripts/split_dataset.py` | `max_oversample` mặc định 8 → 1 (mục 3.6). `splitter.py` không đổi |
 | `src/spinexr/constants.py` | `RUNS_DIR` → `EXPERIMENTS_DIR` |
 | `scripts/sanity_overfit.py` | Output sang `experiments/_sanity/` |
 | `src/modal_app/app.py` | Đường dẫn weights mặc định ở dòng 338 |
@@ -637,5 +649,12 @@ Ultralytics lẫn mmdet, và đây là phạm vi đã chốt tường minh.
    bảng PR (mục 13)
 9. Bảng leaderboard ví dụ lấy baseline đúng bằng 0.3315 — đọc như thể đã tái lập chính xác con số
    công bố. Đổi thành 0.3271 và tính lại hai cột Δ cho khớp (mục 9)
+
+**Vòng 4 — đọc code lúc lập kế hoạch.** Mục 3.6 nói "gỡ `compute_image_oversample_factors()`", nhưng
+`scripts/split_dataset.py` đã có sẵn cờ `--max-oversample` và docstring của chính hàm đó ghi "Pass
+`max_dup=1` to disable oversampling entirely". Việc cần làm chỉ là đổi mặc định 8 → 1: giữ được hàm,
+bốn test của nó, và phần docstring giải thích vì sao chọn sqrt thay vì tuyến tính. Giữ lại còn đúng
+hơn về thiết kế — mục tiêu là không để oversampling bật ngầm và chỉ tác dụng lên một framework, chứ
+không phải cấm nó.
 
 Kết quả: 10 module → 7, 9 luật → 6, 8 lệnh CLI → 4, 5 PR → 3, và bỏ được một dependency lõi.
