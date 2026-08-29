@@ -51,10 +51,9 @@ configs/
 ├── data.yaml                    # giữ nguyên
 ├── yolo11s-p2.yaml              # giữ nguyên (kiến trúc Ultralytics)
 ├── base/
-│   ├── aug_medical.yaml         # chính sách augmentation dùng chung
-│   └── data_default.yaml        # split, imgsz, cache, workers
+│   └── default.yaml             # augmentation dùng chung + split/imgsz/cache/workers
 ├── models/
-│   ├── yolo11s_p2.yaml          # extends: base/aug_medical.yaml
+│   ├── yolo11s_p2.yaml          # extends: base/default.yaml
 │   ├── rtdetr_l.yaml
 │   ├── sparse_rcnn_r50.yaml
 │   └── ...
@@ -196,8 +195,12 @@ phần `train_oversample_summary` của `split_info.json` bị gỡ; hash split 
 Vòng lặp thì báo lỗi.
 
 ```
-base/aug_medical.yaml  ←  models/yolo11s_p2.yaml  ←  experiments/E001.yaml  ←  experiments/E002.yaml
+base/default.yaml  ←  models/yolo11s_p2.yaml  ←  experiments/E001.yaml  ←  experiments/E002.yaml
 ```
+
+**Vì cha là đơn nên `base/` chỉ được có một file.** Bản trước liệt kê `aug_medical.yaml` *và*
+`data_default.yaml`, nhưng một config chỉ `extends` được một cha — file thứ hai sẽ không bao giờ nằm
+trong chuỗi. Hai file luôn cùng áp dụng thì thực ra là một file: gộp thành `base/default.yaml`.
 
 ```yaml
 # configs/experiments/E002_yolo11s_p2_mixup015.yaml — toàn bộ file
@@ -235,10 +238,14 @@ kiểm chứng mixup trong khi chưa hề. Rẻ, và bắt đúng bug có thật
 ### 4.4 Giao thức đánh giá — hai hằng số, một chỗ
 
 ```python
-# trong src/spinexr/experiments/run.py
+# trong src/spinexr/experiments/__init__.py
 PROTOCOL_VERSION = 1
 PROTOCOL = {"score_threshold": 0.001, "max_det": 300}
 ```
+
+Đặt ở `__init__.py` chứ không phải `run.py`: ba nơi cùng đọc nó — `run.py` đóng dấu vào manifest,
+`evaluate.py` ghi vào file metrics, và adapter dùng để lọc predictions. Để trong `run.py` thì adapter
+phải import ngược lên module điều phối chính nó.
 
 `run.py` đóng dấu thẳng vào manifest. Hết. Không có YAML, không có namespace `eval:`, không có
 guardrail G2, không có luật kiểm tra trôi lệch.
@@ -296,6 +303,11 @@ từng adapter.
 "vì bắt nguồn từ thứ tự sắp xếp của file split" — sai ngay cả sau mục 3.6, vì thứ tự dòng đổi khi
 split đổi. Hash đường dẫn thì độc lập với thứ tự.
 
+> Cụ thể: `int.from_bytes(sha256(rel_path.encode()).digest()[:7], "big")` — pycocotools yêu cầu
+> `image_id` là số nguyên, và 7 byte thì luôn dương và vừa int64. **Tuyệt đối không dùng `hash()` của
+> Python:** nó bị muối theo `PYTHONHASHSEED` nên đổi giữa hai tiến trình, và mọi predictions sinh ra
+> ở lần chạy khác sẽ không khớp GT — im lặng cho ra mAP bằng 0.
+
 Adapter lọc theo `score_threshold` và cắt ở `max_det`, không làm gì thêm.
 
 ### 5.3 Ground truth dùng chung và cache
@@ -305,6 +317,11 @@ Adapter lọc theo `score_threshold` và cắt ở `max_det`, không làm gì th
 split` với seed khác thì cache cũ không bao giờ bị đọc nhầm. Bản đầu cache theo tên split trần và
 không nhắc gì tới invalidation; trong một tài liệu mà toàn bộ mục đích là khả năng so sánh, đó là chỗ
 hụt nghiêm trọng nhất.
+
+Giao diện công khai đúng một hàm: `coco.get_or_build(split) -> Path`. Adapter mmdet và hf gọi nó để
+lấy đường dẫn COCO GT làm đầu vào train/val; `evaluate.py` gọi nó để lấy GT đem chấm. Adapter
+ultralytics không cần (nó đọc thẳng `configs/data.yaml`), nhưng GT đem chấm vẫn là file này — cùng
+một GT cho cả ba.
 
 ### 5.4 Ba adapter
 
@@ -382,6 +399,16 @@ Sáu mục:
 
 Ghi chú của người nằm ở `NOTES.md` riêng (mục 3.2). `report` ghi đè REPORT.md không cần suy nghĩ.
 
+**Run `failed` phải sinh được report với dữ liệu khuyết.** Một run chết ở epoch 0 thì
+`train_metrics.jsonl` rỗng và chưa có `eval/`: mục 4 và 5 in "không có dữ liệu", C3/C4/C5 im lặng bỏ
+qua thay vì ném lỗi. Mục 3 (provenance) và thông điệp lỗi mới là thứ đáng đọc trong trường hợp đó —
+và cũng là lý do run `failed` vẫn đáng sinh report.
+
+Đường loss và val mAP đi lên W&B, nhưng `wandb` nằm trong extras `[training]` chứ không phải core, và
+code hiện tại bọc nó trong try/except. Khi thiếu W&B thì **`train_metrics.jsonl` vẫn là bản ghi bền
+vững** — chỉ mất phần nhìn, không mất dữ liệu, và C3/C4 vẫn chạy vì chúng đọc file JSONL chứ không
+đọc W&B.
+
 ## 8. Phản biện tự động — sáu luật
 
 | # | Luật | Mức | Ý nghĩa |
@@ -400,8 +427,11 @@ pluggable, không có chữ ký thống nhất cho "rule plugin" — không ai v
 trúc lên tập test chính thức 2077 ảnh rồi chọn cái cao nhất — làm vậy thì **đó không còn là tập test**,
 mà là tập val thứ hai, và con số công bố bị thổi phồng. Nó cũng phá luôn phép so với MICCAI 2021, vốn
 báo cáo 33.15% trên tập test dùng đúng một lần. Cơ chế giữ ở mức ngu nhất có thể: `manifest`
-`test_eval_count` đếm lên mỗi lần `eval --split test`, C6 đọc con số đó. Chọn model vẫn phải dựa trên
-`val`.
+`test_eval_count` đếm lên mỗi lần `eval --split test`. Chọn model vẫn phải dựa trên `val`.
+
+**C6 cộng dồn trên toàn bộ run cùng `meta.name`, không đọc một run.** Chấm test cho ba seed của cùng
+một thí nghiệm vẫn là tiêu ba lần ngân sách test của thí nghiệm đó. `test_eval_count` cũng là **trường
+duy nhất của manifest bị ghi lại sau khi run kết thúc** — mọi trường khác viết một lần rồi bất biến.
 
 **C5 lấy phương sai từ các run cùng `meta.name`, cùng protocol version**, quét từ manifest. Dưới hai
 seed thì in "chưa có ước lượng phương sai — cần seed thứ hai". Ở 10-20 giờ một run trên một 4060,
@@ -432,9 +462,9 @@ xung đột; `LEADERBOARD.md` là thứ dẫn xuất hoàn toàn, xung đột th
 
 | Experiment            | Seeds | mAP@0.5        | Δ vs baseline | Ghi chú | Report |
 |-----------------------|-------|----------------|---------------|---------|--------|
-| sparse_rcnn_r50       | 1     | 0.3315         | — (baseline)  |         | [→]    |
-| yolo11s_p2_baseline   | 3     | 0.358 ± 0.011  | +2.65 pp      |         | [→]    |
-| rtdetr_l              | 1     | 0.341          | +0.95 pp      | C5      | [→]    |
+| sparse_rcnn_r50       | 1     | 0.3271         | — (baseline)  |         | [→]    |
+| yolo11s_p2_baseline   | 3     | 0.358 ± 0.011  | +3.09 pp      |         | [→]    |
+| rtdetr_l              | 1     | 0.341          | +1.39 pp      | C5      | [→]    |
 | yolo11s_p2_mixup015   | 1     | —              | —             | presumed dead | [→] |
 
 _[published — chưa tái lập]_ Sparse R-CNN, Cao et al. MICCAI 2021: mAP@0.5 = 33.15%
@@ -480,7 +510,7 @@ nhóm data và deploy; xoá `train`, `train-list`, `train-baseline`, `train-yolo
 
 Ba file config cũ chứa nhiều comment giải thích *vì sao* chọn từng hyperparameter — lý do `freeze: 10`
 dựa trên phân bố lớp hiếm, lý do bỏ mixup với P2 head. **Toàn bộ phần chữ đó chuyển nguyên vẹn** sang
-`configs/models/*.yaml` và `configs/base/aug_medical.yaml`. Điều kiện nghiệm thu của PR 1, không phải
+`configs/models/*.yaml` và `configs/base/default.yaml`. Điều kiện nghiệm thu của PR 1, không phải
 việc tuỳ nghi — lập luận đó không tái dựng lại được.
 
 `visualize_predictions` **không bị xoá mà chuyển** thành `plots.py::save_qualitative_samples`, ghi vào
@@ -489,9 +519,9 @@ việc tuỳ nghi — lập luận đó không tái dựng lại được.
 ### Thêm — bảy module
 ```
 src/spinexr/experiments/
-├── __init__.py
+├── __init__.py     # PROTOCOL_VERSION + PROTOCOL (mục 4.4)
 ├── config.py       # chuỗi extends, deep-merge, G1
-├── run.py          # RunDir, run_id, manifest, PROTOCOL, vòng đời W&B
+├── run.py          # RunDir, run_id, manifest, vòng đời W&B
 ├── coco.py         # YOLO → COCO GT, cache theo hash split
 ├── evaluate.py     # pycocotools + confusion matrix + FN buckets + P/R
 ├── report.py       # REPORT.md bằng f-string + sáu luật phản biện
@@ -541,8 +571,8 @@ Bỏ mệnh lệnh "mỗi luật một test riêng" — đó là ~250 dòng test
 
 | PR | Nội dung | Kết quả kiểm chứng được |
 |---|---|---|
-| 1 | `config.py`, `run.py`, `coco.py`, `evaluate.py`, adapter ultralytics, CLI; bỏ oversampling; chuyển `visualize_predictions`. Chỉ xoá đường cũ **sau khi** một run thật đã chạy trọn trên đường mới | E001 train xong và ra metrics COCO |
-| 2 | `report.py` (kèm 6 luật), `plots.py`, `leaderboard.py`, confusion matrix, FN buckets | REPORT.md + LEADERBOARD.md có thật |
+| 1 | `config.py`, `run.py`, `coco.py`, `evaluate.py` (**chỉ phần chỉ số cốt lõi pycocotools**), adapter ultralytics, CLI; bỏ oversampling; chuyển `visualize_predictions`. Chỉ xoá đường cũ **sau khi** một run thật đã chạy trọn trên đường mới | E001 train xong và ra metrics COCO |
+| 2 | `report.py` (kèm 6 luật), `plots.py`, `leaderboard.py`, và **phần phân tích lỗi của `evaluate.py`**: confusion matrix, FN buckets, P/R per-class | REPORT.md + LEADERBOARD.md có thật |
 | 3 | Adapter mmdet (mở khoá baseline Sparse R-CNN), rồi adapter hf | Δ so với baseline tái lập được |
 
 Bản đầu tách PR 1 chỉ chứa hạ tầng với tiêu chí nghiệm thu là "bộ phân tích config phân tích được" —
@@ -586,5 +616,26 @@ so trung bình với trung bình thay vì best-of-N · `--resume` từ chối kh
 
 Giữ nguyên bất chấp đề nghị cắt: **adapter HuggingFace** — DINOv2 và backbone ViT/timm không có trong
 Ultralytics lẫn mmdet, và đây là phạm vi đã chốt tường minh.
+
+**Vòng 3 — soi mâu thuẫn nội tại.** Chín chỗ, phần lớn do chính lần viết lại ở vòng 2 tạo ra:
+
+1. `base/` có hai file trong khi cha là đơn — file thứ hai không bao giờ vào được chuỗi. Gộp thành
+   `base/default.yaml` (mục 3.1, 4.1)
+2. `PROTOCOL` để trong `run.py` buộc adapter import ngược lên module điều phối chính nó. Chuyển sang
+   `experiments/__init__.py` (mục 4.4)
+3. `image_id` chỉ nói "hash đường dẫn" — chưa nói phải là số nguyên cho pycocotools, và chưa cấm
+   `hash()` của Python (bị muối theo `PYTHONHASHSEED`, đổi giữa hai tiến trình → mAP bằng 0 âm thầm).
+   Chốt `sha256[:7]` (mục 5.2c)
+4. `coco.py` chưa có giao diện công khai cho adapter mmdet/hf. Thêm `get_or_build(split)` (mục 5.3)
+5. C6 nói "thí nghiệm này" nhưng `test_eval_count` là trường của một run. Chốt: cộng dồn theo
+   `meta.name`, và ghi rõ đây là trường duy nhất của manifest bị ghi lại sau khi run kết thúc (mục 8)
+6. "Run `failed` vẫn sinh REPORT.md" nhưng C3/C4/C5 và bảng kết quả đều giả định có dữ liệu. Chốt
+   hành vi khi khuyết (mục 7)
+7. Đường loss chỉ đi lên W&B, trong khi `wandb` nằm ở extras chứ không phải core. Nói rõ
+   `train_metrics.jsonl` mới là bản ghi bền vững (mục 7)
+8. `evaluate.py` bị xếp vào PR 1 trong khi ba đầu ra phân tích lỗi của nó nằm ở PR 2. Tách rõ trong
+   bảng PR (mục 13)
+9. Bảng leaderboard ví dụ lấy baseline đúng bằng 0.3315 — đọc như thể đã tái lập chính xác con số
+   công bố. Đổi thành 0.3271 và tính lại hai cột Δ cho khớp (mục 9)
 
 Kết quả: 10 module → 7, 9 luật → 6, 8 lệnh CLI → 4, 5 PR → 3, và bỏ được một dependency lõi.
