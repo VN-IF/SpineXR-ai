@@ -1,11 +1,18 @@
 """Adapter registry, and the contract every adapter must satisfy."""
 
 import json
+from pathlib import Path
 
 import pytest
+import yaml
 
 from spinexr.experiments.adapters import get_adapter, register
-from spinexr.experiments.adapters.ultralytics import _model_class, make_metrics_callback
+from spinexr.experiments.adapters.ultralytics import (
+    _model_class,
+    limited_data_yaml,
+    make_metrics_callback,
+)
+from spinexr.experiments.run import create_run
 
 
 class TestRegistry:
@@ -33,6 +40,50 @@ class TestModelDispatch:
 
     def test_dispatch_is_case_insensitive(self):
         assert _model_class("RTDETR-L.pt").__name__ == "RTDETR"
+
+
+class TestLimitTrainImages:
+    """`limit_train_images` is ours, not an ultralytics kwarg.
+
+    Forwarding it would be a no-op: the smoke config would silently train on
+    all 6720 images, take hours instead of minutes, and still report success.
+    """
+
+    def _dataset(self, tmp_dir, n_lines):
+        splits = tmp_dir / "splits"
+        splits.mkdir(parents=True, exist_ok=True)
+        (splits / "train.txt").write_text("\n".join(f"img{i}.jpg" for i in range(n_lines)) + "\n")
+        source = tmp_dir / "data.yaml"
+        source.write_text(
+            yaml.safe_dump({"path": ".", "train": "splits/train.txt", "val": "splits/train.txt"})
+        )
+        return source
+
+    def test_no_limit_returns_the_original_yaml(self, tmp_dir):
+        source = self._dataset(tmp_dir, 10)
+        run = create_run("m", root=tmp_dir)
+
+        result = limited_data_yaml({"yaml": source, "limit_train_images": None}, run)
+
+        assert result == source
+
+    def test_limit_writes_a_truncated_split(self, tmp_dir):
+        source = self._dataset(tmp_dir, 10)
+        run = create_run("m", root=tmp_dir)
+
+        result = limited_data_yaml({"yaml": source, "limit_train_images": 3}, run)
+
+        spec = yaml.safe_load(result.read_text())
+        assert len(Path(spec["train"]).read_text().strip().splitlines()) == 3
+
+    def test_subset_lives_inside_the_run_not_in_data_splits(self, tmp_dir):
+        source = self._dataset(tmp_dir, 10)
+        run = create_run("m", root=tmp_dir)
+
+        result = limited_data_yaml({"yaml": source, "limit_train_images": 3}, run)
+
+        assert run.framework_dir in result.parents
+        assert list((tmp_dir / "splits").glob("*subset*")) == []
 
 
 class TestTrainMetricsContract:
