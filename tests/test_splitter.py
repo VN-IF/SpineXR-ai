@@ -330,3 +330,44 @@ class TestMultilabelStratification:
         val_set = set(split["val_images"])
         val_classes = set(anno.loc[anno["image_id"].isin(val_set), "lesion_type"].unique())
         assert "Vertebral collapse" in val_classes
+
+
+class TestOversamplingDefault:
+    """Offline oversampling must be OFF by default.
+
+    Duplicated lines in train.txt silently class-balance the Ultralytics
+    adapter, which reads that file directly. The mmdet and HF adapters read
+    COCO JSON and never see the duplication. With it on by default the
+    frameworks would train on materially different class distributions of a
+    46x-imbalanced dataset, which breaks the cross-framework comparison the
+    experiment runner exists to make.
+
+    The function itself is deliberately kept -- the goal is not to ban
+    oversampling but to stop it applying silently and to only one framework.
+    Turning it on explicitly changes splits_sha256, which is what makes the
+    resulting run visibly non-comparable.
+    """
+
+    def test_split_dataset_defaults_to_no_duplication(self):
+        import ast
+        from pathlib import Path
+
+        source = Path(__file__).resolve().parents[1] / "scripts" / "split_dataset.py"
+        tree = ast.parse(source.read_text())
+        main = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "main"
+        )
+        idx = main.args.args.index(next(a for a in main.args.args if a.arg == "max_oversample"))
+        default_call = main.args.defaults[idx - (len(main.args.args) - len(main.args.defaults))]
+
+        assert default_call.args[0].value == 1, (
+            "max_oversample must default to 1 (oversampling off) so every "
+            "adapter trains on the same data"
+        )
+
+    def test_helper_still_exists_for_explicit_opt_in(self):
+        from spinexr.data.splitter import compute_image_oversample_factors
+
+        assert callable(compute_image_oversample_factors)

@@ -124,9 +124,15 @@ def main(
     ),
     seed: int = typer.Option(None, help="Random seed (defaults to RANDOM_SEED from constants.py)"),
     max_oversample: int = typer.Option(
-        8,
+        1,
         help="Max per-image duplication factor for offline class-balanced "
-        "oversampling of train (1 = disable). Affects only train.txt.",
+        "oversampling of train. Default 1 = OFF. Duplicated lines in "
+        "train.txt are read only by the Ultralytics adapter, which consumes "
+        "that file directly; the mmdet and HF adapters read COCO JSON and "
+        "never see them. Turning this on therefore makes the frameworks "
+        "train on different class distributions, which invalidates any "
+        "cross-framework comparison. Class balance belongs in per-model loss "
+        "weighting instead. Affects only train.txt.",
     ),
     min_val_instances: int = typer.Option(
         30, help="Fail if any lesion class has fewer than this many bboxes in val."
