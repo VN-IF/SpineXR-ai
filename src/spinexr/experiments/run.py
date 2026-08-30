@@ -1,0 +1,171 @@
+"""Run directories and their manifests.
+
+A run directory is immutable once created: re-running a config produces a new
+directory rather than overwriting an old one. Disk is cheaper than a lost
+result.
+
+Every manifest field is write-once except `test_eval_count`, which
+`eval --split test` increments. That counter is what stops the official test
+split from silently degrading into a second validation set: score thirty
+architectures on it and pick the best, and the number you publish is inflated
+by the selection itself.
+
+There is no `killed` status. A process ended by OOM, a reboot or Ctrl-C runs
+no code, so nothing could ever write it. Runs therefore start at `running`
+and stay there until something finishes them; the leaderboard renders a
+stale `running` manifest as presumed dead.
+"""
+
+import hashlib
+import importlib.metadata
+import json
+import platform
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from spinexr.experiments import PROTOCOL_VERSION
+
+TRACKED_PACKAGES = ("torch", "ultralytics", "pycocotools", "numpy")
+
+
+@dataclass(frozen=True)
+class RunDir:
+    """Filesystem layout of a single run. All paths are absolute."""
+
+    path: Path
+
+    @property
+    def weights_dir(self) -> Path:
+        return self.path / "weights"
+
+    @property
+    def eval_dir(self) -> Path:
+        return self.path / "eval"
+
+    @property
+    def qualitative_dir(self) -> Path:
+        return self.path / "qualitative"
+
+    @property
+    def plots_dir(self) -> Path:
+        return self.path / "plots"
+
+    @property
+    def framework_dir(self) -> Path:
+        return self.path / "framework"
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.path / "manifest.json"
+
+    @property
+    def train_metrics_path(self) -> Path:
+        return self.path / "train_metrics.jsonl"
+
+    @property
+    def config_path(self) -> Path:
+        return self.path / "config.resolved.yaml"
+
+
+def git_state(repo: Path) -> tuple[str, bool]:
+    """Return (short commit sha, dirty flag). ('unknown', True) outside a repo."""
+
+    def _git(*args: str) -> str | None:
+        try:
+            out = subprocess.run(
+                ["git", *args], cwd=repo, capture_output=True, text=True, check=True
+            )
+        except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+            return None
+        return out.stdout.strip()
+
+    commit = _git("rev-parse", "--short=7", "HEAD")
+    if commit is None:
+        return "unknown", True
+    return commit, bool(_git("status", "--porcelain"))
+
+
+def make_run_id(name: str, commit: str, dirty: bool, existing: set[str]) -> str:
+    """Build a sortable, self-describing run id.
+
+    The `-dirty` marker matters: without it the id advertises a commit that
+    does not describe the code that actually ran.
+    """
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    sha = f"{commit}-dirty" if dirty else commit
+    run_id = f"{stamp}__{name}__{sha}"
+    if run_id not in existing:
+        return run_id
+    n = 2
+    while f"{run_id}-{n}" in existing:
+        n += 1
+    return f"{run_id}-{n}"
+
+
+def create_run(name: str, root: Path, commit: str = "unknown", dirty: bool = True) -> RunDir:
+    """Create a fresh run directory under `root`. Never overwrites."""
+    runs_root = Path(root) / "runs"
+    runs_root.mkdir(parents=True, exist_ok=True)
+    existing = {p.name for p in runs_root.iterdir() if p.is_dir()}
+
+    run = RunDir(runs_root / make_run_id(name, commit, dirty, existing))
+    for directory in (run.weights_dir, run.eval_dir, run.qualitative_dir, run.plots_dir):
+        directory.mkdir(parents=True)
+    return run
+
+
+def split_hashes(splits_dir: Path) -> dict[str, str]:
+    """sha256 of each split file that exists.
+
+    A missing split is omitted rather than recorded as an empty hash — the
+    absence is information, and a fake value would compare equal to another
+    fake value.
+    """
+    out: dict[str, str] = {}
+    for name in ("train", "val", "test"):
+        path = Path(splits_dir) / f"{name}.txt"
+        if path.exists():
+            out[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def _env() -> dict[str, str]:
+    """Library and hardware versions, collected generically. Never fatal."""
+    env = {"python": platform.python_version()}
+    for pkg in TRACKED_PACKAGES:
+        try:
+            env[pkg] = importlib.metadata.version(pkg)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    try:
+        import torch
+
+        env["cuda"] = torch.version.cuda or "cpu"
+        if torch.cuda.is_available():
+            env["gpu"] = torch.cuda.get_device_name(0)
+    except Exception:  # noqa: BLE001 - provenance is best-effort, never fatal
+        pass
+    return env
+
+
+def write_manifest(run: RunDir, **fields) -> None:
+    """Write the initial manifest with status=running."""
+    manifest = {
+        "run_id": run.path.name,
+        "status": "running",
+        "protocol_version": PROTOCOL_VERSION,
+        "test_eval_count": 0,
+        "env": _env(),
+        "started_at": datetime.now().astimezone().isoformat(),
+        **fields,
+    }
+    run.manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True))
+
+
+def update_manifest(run: RunDir, **fields) -> None:
+    """Merge `fields` into an existing manifest, preserving everything else."""
+    manifest = json.loads(run.manifest_path.read_text())
+    manifest.update(fields)
+    run.manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True))
