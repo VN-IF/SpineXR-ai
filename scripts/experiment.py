@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Run and evaluate SpineXR experiments.
+
+    python scripts/experiment.py run --config configs/experiments/E001_....yaml
+    python scripts/experiment.py run --config ... --seed 43
+    python scripts/experiment.py run --config ... --dry-run
+    python scripts/experiment.py eval --run <run_id> --split val
+
+Four commands are planned in total; `report` and `leaderboard` arrive in
+PR 2. There is no `compare` or `list`: at this scale `ls experiments/runs/`
+and the leaderboard already answer both.
+"""
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+import typer
+import yaml
+
+from spinexr.constants import PROJECT_ROOT
+from spinexr.experiments.adapters import get_adapter
+from spinexr.experiments.coco import get_or_build
+from spinexr.experiments.config import ConfigError, resolve_config
+from spinexr.experiments.evaluate import evaluate_predictions, write_metrics
+from spinexr.experiments.run import (
+    RunDir,
+    create_run,
+    git_state,
+    split_hashes,
+    update_manifest,
+    write_manifest,
+)
+from spinexr.utils import set_seed
+
+EXPERIMENTS_DIR = PROJECT_ROOT / "experiments"
+SPLITS_DIR = PROJECT_ROOT / "data" / "splits"
+
+app = typer.Typer(add_completion=False)
+
+
+@app.command()
+def run(
+    config: Path | None = typer.Option(None, "--config", "-c", help="Experiment config YAML."),
+    seed: int | None = typer.Option(None, help="Override train.seed — for a second seed."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Resolve and validate only."),
+    resume: str | None = typer.Option(None, "--resume", help="Run id to continue."),
+) -> None:
+    """Train one experiment into a fresh run directory."""
+    if resume:
+        typer.echo(
+            "--resume is not implemented in this PR. Porting the W&B run-id "
+            "continuity logic belongs with the report work; a half-built resume "
+            "would silently lose hours of training.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    if config is None:
+        typer.echo("--config is required. See configs/experiments/.", err=True)
+        raise typer.Exit(2)
+
+    try:
+        cfg = resolve_config(config, configs_root=PROJECT_ROOT / "configs")
+    except ConfigError as exc:
+        typer.echo(f"Config error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    if seed is not None:
+        cfg["train"]["seed"] = seed
+
+    if dry_run:
+        typer.echo(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
+        return
+
+    commit, dirty = git_state(PROJECT_ROOT)
+    name = cfg["meta"]["name"]
+    run_dir = create_run(name, root=EXPERIMENTS_DIR, commit=commit, dirty=dirty)
+    run_dir.config_path.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
+
+    write_manifest(
+        run_dir,
+        experiment=name,
+        framework=cfg["framework"],
+        seed=cfg["train"].get("seed"),
+        git_commit=commit,
+        git_dirty=dirty,
+        splits_sha256=split_hashes(SPLITS_DIR),
+    )
+    typer.echo(f"Run: {run_dir.path}")
+
+    set_seed(int(cfg["train"].get("seed", 42)))
+    started = datetime.now()
+    try:
+        get_adapter(cfg["framework"])().fit(cfg, run_dir)
+    except Exception as exc:
+        # A failed run still deserves a record: "OOM at batch=8 imgsz=1024" is
+        # a scientific result, and a run that vanishes teaches nobody anything.
+        update_manifest(run_dir, status="failed", error=repr(exc))
+        typer.echo(f"Training failed; manifest marked failed: {exc}", err=True)
+        raise
+
+    update_manifest(
+        run_dir,
+        status="done",
+        finished_at=datetime.now().astimezone().isoformat(),
+        duration_s=int((datetime.now() - started).total_seconds()),
+    )
+    typer.echo(f"Done. Next: python scripts/experiment.py eval --run {run_dir.path.name}")
+
+
+@app.command("eval")
+def evaluate_cmd(
+    run_id: str = typer.Option(..., "--run", help="Run id under experiments/runs/."),
+    split: str = typer.Option("val", help="val or test."),
+) -> None:
+    """Score a finished run with the shared evaluator."""
+    run_dir = RunDir(EXPERIMENTS_DIR / "runs" / run_id)
+    if not run_dir.manifest_path.exists():
+        typer.echo(f"No such run: {run_id} (looked in {run_dir.path})", err=True)
+        raise typer.Exit(2)
+
+    cfg = yaml.safe_load(run_dir.config_path.read_text())
+    pred_path = get_adapter(cfg["framework"])().predict(cfg, run_dir, split)
+    gt_path = get_or_build(split, splits_dir=SPLITS_DIR, data_root=PROJECT_ROOT / "data")
+
+    metrics = evaluate_predictions(gt_path, pred_path, split=split)
+    write_metrics(metrics, run_dir.eval_dir / f"{split}_metrics.json")
+
+    if split == "test":
+        # Counted per run; the test-discipline rule sums across every run of
+        # the experiment. Scoring thirty architectures on the official test
+        # split and keeping the best inflates the published number by the
+        # selection itself.
+        manifest = json.loads(run_dir.manifest_path.read_text())
+        update_manifest(run_dir, test_eval_count=manifest.get("test_eval_count", 0) + 1)
+
+    metrics_global = metrics["global"]
+    typer.echo(
+        f"mAP@0.5 {metrics_global['map50']:.4f}   mAP@0.5:0.95 {metrics_global['map50_95']:.4f}"
+    )
+
+
+if __name__ == "__main__":
+    app()
