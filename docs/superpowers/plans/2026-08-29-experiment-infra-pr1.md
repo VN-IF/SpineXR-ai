@@ -12,7 +12,12 @@
 
 ## Global Constraints
 
-- **Run tests and linters from WSL, not Git Bash.** `.venv/bin/*` shebangs are hardcoded to `/mnt/d/.../.venv/bin/python` and do not resolve under MSYS2. `git` commands are fine from either shell. Every `pytest` / `ruff` command below must be run from the WSL terminal.
+- **Run tests and linters from WSL, not Git Bash.** `.venv/bin/*` shebangs are hardcoded to `/mnt/d/.../.venv/bin/python` and do not resolve under MSYS2. `git` commands are fine from either shell. Invoke via:
+  ```bash
+  wsl.exe -e bash -lc 'cd /mnt/d/Documents/INSA_Lyon/INSA_4A/4IF2/Projects_4IF/SPINEXR_AI_AGENT/SpineXR-ai && ./.venv/bin/python -m pytest tests/ -q'
+  ```
+  Verified working: Python 3.11.15, pycocotools present. Cold start takes ~30s; the full suite takes ~113s.
+- **Known-red baseline: 4 pre-existing failures.** `tests/test_modal_preprocessing.py::TestPreprocessForYolo` (4 tests) fail on this branch. They are stale assertions expecting 2-D grayscale where `preprocess_for_yolo` correctly returns 3-channel; the fix is commit `c437e5f`, which lives on `fix/modal-preprocessing-3channel-tests` and is not an ancestor of this branch. **Do not fix them here** — that is the other PR's content. The baseline is `4 failed, 150 passed, 7 skipped`. Every "run the suite" step below means *no failures beyond those four*; a fifth failure is a real regression.
 - Python `>=3.10,<3.12`. Ruff `line-length = 100`, `target-version = "py311"`, rules `E,F,I,N,UP,B,A,SIM`; `scripts/*.py` ignores `B008` (typer requires `typer.Option()` as a default), `tests/*.py` ignores `SIM300`.
 - pytest config: `testpaths = ["tests"]`, `pythonpath = ["src"]`. First-party import name for isort is `spinexr`.
 - **Never commit patient pixels.** Anything derived from `data/interim/images/` is PhysioNet Restricted. Qualitative overlays go only to `<run>/qualitative/`, which is gitignored.
@@ -2216,8 +2221,8 @@ Expected: `CLEAN`. Remaining hits in `docs/` are handled in Task 13.
 
 - [ ] **Step 10: Run the whole suite**
 
-Run (from WSL): `.venv/bin/python -m pytest tests/ -v && .venv/bin/python -m ruff check src/ scripts/ tests/`
-Expected: all pass, no lint errors.
+Run (from WSL): `.venv/bin/python -m pytest tests/ -q && .venv/bin/python -m ruff check src/ scripts/ tests/`
+Expected: exactly the 4 known `TestPreprocessForYolo` failures and no others (see Global Constraints), plus no lint errors. A fifth failure is a regression introduced by this PR — stop and fix it.
 
 - [ ] **Step 11: Commit**
 
