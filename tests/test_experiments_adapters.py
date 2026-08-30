@@ -1,0 +1,93 @@
+"""Adapter registry, and the contract every adapter must satisfy."""
+
+import json
+
+import pytest
+
+from spinexr.experiments.adapters import get_adapter, register
+from spinexr.experiments.adapters.ultralytics import _model_class, make_metrics_callback
+
+
+class TestRegistry:
+    def test_ultralytics_is_registered(self):
+        assert get_adapter("ultralytics") is not None
+
+    def test_unknown_framework_raises_naming_what_is_available(self):
+        with pytest.raises(KeyError, match="nope"):
+            get_adapter("nope")
+
+    def test_register_adds_a_new_framework(self):
+        @register("dummy_for_test")
+        class _Dummy:
+            framework = "dummy_for_test"
+
+        assert get_adapter("dummy_for_test") is _Dummy
+
+
+class TestModelDispatch:
+    def test_rtdetr_arch_selects_rtdetr(self):
+        assert _model_class("rtdetr-l.pt").__name__ == "RTDETR"
+
+    def test_yolo_arch_selects_yolo(self):
+        assert _model_class("yolo11s.pt").__name__ == "YOLO"
+
+    def test_dispatch_is_case_insensitive(self):
+        assert _model_class("RTDETR-L.pt").__name__ == "RTDETR"
+
+
+class TestTrainMetricsContract:
+    """Every adapter must emit epoch and val_map50.
+
+    The convergence rules (best epoch too early, best epoch is last) read
+    exactly these two fields. An adapter that named them differently would
+    make those rules silently never fire -- the worst kind of failure, since
+    the report would look complete.
+    """
+
+    def test_callback_writes_the_required_fields(self, tmp_dir):
+        log = tmp_dir / "train_metrics.jsonl"
+
+        class _Trainer:
+            epoch = 3
+            loss_names = ["box_loss", "cls_loss"]
+            tloss = None
+            metrics = {"metrics/mAP50(B)": 0.42}
+
+        make_metrics_callback(log)(_Trainer())
+
+        entry = json.loads(log.read_text().splitlines()[0])
+        assert entry["epoch"] == 3
+        assert entry["val_map50"] == pytest.approx(0.42)
+
+    def test_losses_are_recorded_when_present(self, tmp_dir):
+        log = tmp_dir / "train_metrics.jsonl"
+
+        class _Trainer:
+            epoch = 0
+            loss_names = ["box_loss", "cls_loss"]
+            tloss = [1.5, 0.8]
+            metrics = {"metrics/mAP50(B)": 0.1}
+
+        make_metrics_callback(log)(_Trainer())
+
+        entry = json.loads(log.read_text().splitlines()[0])
+        assert entry["losses"] == {"box_loss": 1.5, "cls_loss": 0.8}
+
+    def test_one_line_is_appended_per_epoch(self, tmp_dir):
+        log = tmp_dir / "train_metrics.jsonl"
+        callback = make_metrics_callback(log)
+
+        for epoch in range(3):
+            callback(type("T", (), {"epoch": epoch, "tloss": None, "metrics": {}})())
+
+        assert [json.loads(x)["epoch"] for x in log.read_text().splitlines()] == [0, 1, 2]
+
+    def test_never_raises_when_the_trainer_misbehaves(self, tmp_dir):
+        """A logging failure must never kill a multi-hour training run."""
+
+        class _Exploding:
+            @property
+            def metrics(self):
+                raise RuntimeError("boom")
+
+        make_metrics_callback(tmp_dir / "m.jsonl")(_Exploding())
