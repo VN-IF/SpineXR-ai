@@ -1,0 +1,11 @@
+# CHALLENGER 2 — RT-DETR-l, default settings.
+
+extends: models/rtdetr_l.yaml
+
+meta:
+    name: rtdetr_l_baseline
+    hypothesis: >
+        Global attention gives whole-image context that helps distinguish
+        level-specific lesions, beating both the Sparse R-CNN baseline and
+        YOLO11s+P2. Compared against both so a gain can be attributed to
+        attention rather than to model size.

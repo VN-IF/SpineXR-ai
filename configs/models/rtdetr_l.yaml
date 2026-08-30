@@ -1,0 +1,77 @@
+# MODEL: RT-DETR-l — transformer challenger.
+#
+# Role in the comparison:
+#   Tests the hypothesis that global attention (AIFI: Attention-based
+#   Intra-scale Feature Interaction) gives whole-image context useful for
+#   distinguishing level-specific lesions (e.g. Foraminal stenosis at L4-L5
+#   vs L5-S1) — a signal that the convolutional CNN+FPN of Sparse R-CNN and
+#   YOLO11s+P2 cannot represent as efficiently.
+#
+# Report Δ-mAP@0.5 against the Sparse R-CNN baseline AND against YOLO11s+P2,
+# so we know whether any gain comes from "bigger model" or from "attention".
+#
+# Framework: Ultralytics (ultralytics.RTDETR), dispatched automatically by
+# adapters/ultralytics.py:_model_class — no adapter edit needed. Reuses the
+# same per-epoch metrics callback.
+
+extends: base/default.yaml
+framework: ultralytics
+
+model:
+    arch: rtdetr-l.pt # 32M params HGNetv2 backbone + transformer decoder,
+        # pretrained on COCO.
+    # Query selection: RT-DETR uses 300 object queries by default
+    # (rtdetr-l.yaml decoder config). That is ample for SpineXR — max
+    # bboxes/image in train is ~14 (EDA), so 300 is 20× headroom. If you see
+    # missed detections on multi-lesion images, clone rtdetr-l.yaml and edit
+    # RTDETRDecoder's num_queries. There is no knob for it in this file.
+
+train:
+    epochs: 100 # DETR family converges slower than YOLO (set-prediction loss);
+        # the paper's "1×" schedule is 72 epochs but on COCO. We split the
+        # difference for a 10k-image dataset.
+    patience: 25
+    batch: 4 # ↓ from YOLO11s' 8: RT-DETR-l is 3.4× larger (32M vs 9.4M).
+        # NOTE: this number was written for an 8 GB card. See the hardware
+        # block in base/default.yaml — the actual GPU has 4 GB and this is
+        # expected to OOM at imgsz=1024.
+
+    # ============================================================
+    # Optimizer — AdamW + warmup + cosine decay.
+    # ============================================================
+    # On backbone vs decoder LR ("set the backbone learning rate about 10×
+    # lower than the Transformer decoder layers"): Ultralytics' RTDETR.train()
+    # does NOT expose a per-parameter-group LR multiplier in its public YAML
+    # schema. Two options:
+    #   (a) Freeze the backbone for the first ~10 epochs (freeze=10), then
+    #       unfreeze with a low global LR. Approximates the 10× split.
+    #   (b) Patch ultralytics.engine.trainer.build_optimizer to assign
+    #       backbone params a 0.1× LR multiplier. Cleaner but invasive.
+    # We default to (a); switch to (b) if convergence is slow.
+    optimizer: AdamW
+    lr0: 0.0001 # 1e-4 — RT-DETR paper default. Lower than YOLO11s (3e-4)
+        # because attention layers diverge at high LR.
+    lrf: 0.01 # cosine decay floor = lr0 × 0.01 = 1e-6.
+    weight_decay: 0.0001 # ↓ from 0.001: AdamW + attention is over-regularised
+        # by 1e-3 weight decay (paper uses 1e-4).
+    warmup_epochs: 5 # ↑ from 3: longer linear warmup helps the DETR family stabilise.
+    warmup_momentum: 0.8
+    cos_lr: true
+    nbs: 64
+
+    freeze: 10 # Backbone freeze for the first phase (option (a) above). Set to
+        # 0 for a second-stage finetune once resume exists.
+
+    # ============================================================
+    # Loss weights — RT-DETR has built-in Hungarian matching + Focal Loss for
+    # classification, so no Focal override is needed here (unlike Sparse R-CNN).
+    # RT-DETR's loss is hardcoded in
+    # ultralytics.models.utils.loss.RTDETRDetectionLoss; the keys below are
+    # IGNORED for RT-DETR but kept for forward-compat with the metrics callback.
+    # ============================================================
+    box: 5.0
+    cls: 1.0
+    dfl: 1.5
+
+    # Mosaic and mixup stay off (inherited): DETR attention is sensitive to
+    # spatial discontinuities.

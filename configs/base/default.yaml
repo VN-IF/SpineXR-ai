@@ -1,0 +1,70 @@
+# Shared defaults for every SpineXR experiment.
+#
+# ONE base file, not two. `extends:` takes a single parent, so a second base
+# file could never enter the chain — two files that always apply together are
+# one file.
+#
+# Chain: base/default.yaml <- models/<arch>.yaml <- experiments/E00x.yaml
+#
+# ============================================================
+# HARDWARE — read before trusting any `batch:` value below
+# ============================================================
+# Measured on this machine: NVIDIA GeForce RTX 3050 Laptop GPU, 4096 MiB.
+#
+# The batch sizes inherited from the old configs were written against an
+# "RTX 4060 8GB" that this project does not have. They are carried over
+# unchanged so the reasoning stays auditable, but they are NOT calibrated for
+# 4 GB and are expected to OOM at imgsz=1024 — especially the P2 head, whose
+# stride-4 feature map has four times the spatial elements of P3.
+#
+# Recalibrating them needs real runs on real hardware, so it is a training
+# decision, not a config edit to make blind. A run that dies with
+# "CUDA out of memory" still writes a manifest with status=failed and the
+# exception, which is exactly how that measurement gets made.
+
+data:
+    root: data
+    yaml: configs/data.yaml
+    imgsz: 1024
+    cache: ram
+    workers: 4
+    # Ours, not an ultralytics argument. null = use the whole split.
+    # The adapter materialises a genuinely truncated split when this is set.
+    limit_train_images: null
+
+train:
+    seed: 42
+    deterministic: false
+    batch: 8
+    device: 0
+    amp: true
+    plots: true
+    save_period: 10
+
+    # ============================================================
+    # Augmentation — medical-conservative spec (no colour jitter, no vertical
+    # flip, no random erasing, no mosaic).
+    # ============================================================
+    hsv_h: 0.0
+    hsv_s: 0.0
+    hsv_v: 0.2
+
+    degrees: 8.0
+    translate: 0.15
+    scale: 0.4
+    shear: 0.0
+    perspective: 0.0
+
+    flipud: 0.0
+    fliplr: 0.5 # Bilateral symmetry — none of the 7 VinDr-SpineXR classes
+        # (Osteophytes, Disc space narrowing, Vertebral collapse, Foraminal
+        # stenosis, Spondylolisthesis, Surgical implant, Other lesions)
+        # carries a left/right label, so horizontal flip is a free 2× of
+        # training signal.
+
+    erasing: 0.0
+    mosaic: 0.0
+    close_mosaic: 30
+    mixup: 0.0
+
+    multi_scale: false

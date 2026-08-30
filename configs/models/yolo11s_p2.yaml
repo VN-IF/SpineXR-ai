@@ -1,0 +1,79 @@
+# MODEL: YOLO11s + P2 head — small-object specialist.
+#
+# Role in the comparison:
+#   Tests the hypothesis that adding a stride-4 detection head improves
+#   rare-class AP50 for Foraminal stenosis (387 bbox, median area 7,128 px²)
+#   and Osteophytes (12,556 bbox, median area 5,966 px²) without giving up
+#   head-class accuracy.
+#
+# Baseline to beat:
+#   Sparse R-CNN, 33.15% mAP@0.5 (Cao et al., MICCAI 2021). Report
+#   Δ-mAP@0.5 and per-class Δ-AP50 against it.
+
+extends: base/default.yaml
+framework: ultralytics
+
+model:
+    arch: configs/yolo11s-p2.yaml # ← P2: custom architecture (P2/4 + P3/8 + P4/16 + P5/32)
+        # To load COCO pretrain weights for the backbone slice, run once:
+        #   from ultralytics import YOLO
+        #   YOLO("configs/yolo11s-p2.yaml").load("yolo11s.pt")
+        # then point `arch:` at the saved checkpoint. Without the load step
+        # the backbone trains from scratch.
+
+train:
+    epochs: 120 # ← P2: tighter than 150 — YOLO11s baseline already peaked at ep5.
+    patience: 25 # ← P2: down from 35 — close_mosaic=0, no need for the +5 buffer.
+
+    freeze: 10 # Freeze layers 0..9 of yolo11s-p2.yaml backbone
+        # (Conv/C3k2/SPPF/C2PSA — all backbone modules); the 4-head P2-PAN
+        # trains freely.
+        # Critical at batch=8 + rare-class imbalance: roughly 1 in 10 batches
+        # contains zero positives for Vertebral collapse (268 bboxes / 8k
+        # train images), so BN running mean/var would otherwise drift toward
+        # the negative-only distribution.
+
+    # ============================================================
+    # Optimizer
+    # ============================================================
+    optimizer: AdamW
+    lr0: 0.0003
+    lrf: 0.01
+    weight_decay: 0.001
+    warmup_epochs: 3
+    warmup_momentum: 0.8
+    cos_lr: true
+    nbs: 64
+
+    # ============================================================
+    # Loss weights
+    # ============================================================
+    box: 7.5
+    cls: 1.0
+    dfl: 1.5
+
+    # ============================================================
+    # Augmentation override vs base/default.yaml
+    # ============================================================
+    mixup: 0.0 # ← P2: DROP from 0.15 → 0. Mixup blends pixel intensities of
+        # two images; for the P2 head trying to localise <16px Osteophytes
+        # / Foraminal stenosis, a half-strength lesion blended with a
+        # negative image becomes a noisy positive that hurts more than it
+        # regularises. weight_decay=0.001 + the larger receptive field of
+        # P2-PAN is the regulariser we keep.
+
+# ============================================================
+# Escalation path if rare-class AP50 still < 0.4 after this run:
+# ============================================================
+#   1. Class-balanced loss weighting. Offline oversampling was removed
+#      because it only ever reached the Ultralytics adapter — it duplicated
+#      lines in train.txt, which mmdet and HF never read — so it made the
+#      frameworks train on different class distributions. Loss weighting is
+#      the version of that idea all three can express.
+#   2. Inference-time SAHI (slicing-aided hyper-inference) on the same
+#      checkpoint — no retrain, ~2-3× wall-clock per image.
+#   3. ROI crop: detect spine bounding region first (or use a fixed
+#      vertical-centre crop), retrain on the cropped images at imgsz=1024.
+#   4. Drop "Other lesions" from the headline mAP — it's a catch-all class
+#      (446 bboxes, heterogeneous) and the YOLO11s baseline collapsed it to
+#      AP50=0.027. Report separately or split into subclasses.

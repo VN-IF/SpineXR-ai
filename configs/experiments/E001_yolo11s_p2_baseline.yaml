@@ -1,0 +1,13 @@
+# CHALLENGER 1 — YOLO11s + P2 head, default settings.
+#
+# This is the reference run for the P2 family: every later E0xx variant
+# reports its delta against this one.
+
+extends: models/yolo11s_p2.yaml
+
+meta:
+    name: yolo11s_p2_baseline
+    hypothesis: >
+        A stride-4 P2 detection head raises AP50 on the small rare classes
+        (Foraminal stenosis, Osteophytes) without costing head-class accuracy,
+        versus the Sparse R-CNN baseline of 33.15% mAP@0.5.

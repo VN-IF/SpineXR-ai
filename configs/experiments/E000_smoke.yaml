@@ -1,0 +1,24 @@
+# TOOLCHAIN SMOKE — not a benchmarked pipeline.
+#
+# Verifies the whole path end to end: config chain -> run directory ->
+# adapter -> predictions -> shared evaluator. Replaces the old
+# `--prototype` flag, which was a separate code path in train.py; here it is
+# an ordinary experiment, so the thing being smoke-tested is the thing that
+# actually runs.
+#
+# NEVER cite its numbers. 3 epochs on 500 images measures wiring, not skill.
+
+extends: models/yolo11s_p2.yaml
+
+meta:
+    name: smoke
+    hypothesis: >
+        Not a hypothesis. Toolchain verification only.
+
+data:
+    limit_train_images: 500
+
+train:
+    epochs: 3
+    patience: 3
+    save_period: -1
