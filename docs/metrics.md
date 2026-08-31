@@ -2,6 +2,23 @@
 
 This document explains the metrics used to evaluate the SpineXR detector, why each one exists, and which to report in which context. It is opinionated: every metric described here drives at least one concrete decision (model selection, threshold tuning, deployment go/no-go, or a clinical sanity check).
 
+> **Where the numbers come from.** Every citable figure is produced by
+> `src/spinexr/experiments/evaluate.py` via pycocotools, from a
+> `predictions.json` that adapters emit and never score themselves. This
+> matters for comparability: each framework computes mAP its own way (101-point
+> interpolation vs trapezoid, different IoU matching), so an Ultralytics number
+> and an MMDetection number are two different measurements. pycocotools is also
+> the ruler the MICCAI 2021 baseline of 33.15% was measured with.
+>
+> The `val_map50` in `train_metrics.jsonl` is the framework's own number and is
+> for convergence diagnosis only — never quote it.
+>
+> The protocol is two frozen values in `src/spinexr/experiments/__init__.py`:
+> `score_threshold=0.001`, `max_det=300`, under `PROTOCOL_VERSION`. TTA is
+> deliberately excluded (the three frameworks implement it differently) and so
+> is an NMS IoU threshold (meaningless for the DETR family, which uses set
+> prediction). See [docs/training.md](training.md) §4.
+
 ## Why metric choice is a decision, not a default
 
 The wrong metric makes a bad model look good. Three concrete failure modes:

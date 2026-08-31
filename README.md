@@ -118,25 +118,24 @@ data/
 Three pipelines are benchmarked on the **identical** train/val split
 (seed=42, study-level stratified — see [src/spinexr/constants.py](src/spinexr/constants.py) `RANDOM_SEED`). Sparse R-CNN is the published baseline; the others are reported as Δ-mAP@0.5 versus it.
 
-| Pipeline | Role | Config | Make target |
-|---|---|---|---|
-| **Sparse R-CNN** | Baseline (MICCAI 2021, 33.15% mAP@0.5) | [configs/train_sparse_rcnn.yaml](configs/train_sparse_rcnn.yaml) | `make train-baseline` |
-| **YOLO11s + P2** | Challenger — small-object head | [configs/train_yolo11s_p2.yaml](configs/train_yolo11s_p2.yaml) | `make train-yolo11s-p2` |
-| **RT-DETR-l** | Challenger — global attention | [configs/train_rt_detr.yaml](configs/train_rt_detr.yaml) | `make train-rt-detr` |
+| Pipeline | Role | Experiment config |
+|---|---|---|
+| **Sparse R-CNN** | Baseline (MICCAI 2021, 33.15% mAP@0.5) | _published; not yet reproduced — needs the mmdet adapter_ |
+| **YOLO11s + P2** | Challenger — small-object head | [configs/experiments/E001_yolo11s_p2_baseline.yaml](configs/experiments/E001_yolo11s_p2_baseline.yaml) |
+| **RT-DETR-l** | Challenger — global attention | [configs/experiments/E002_rtdetr_l_baseline.yaml](configs/experiments/E002_rtdetr_l_baseline.yaml) |
 
 ```bash
-make train-list                  # list pipelines + how to invoke each
-make train-yolo11s-p2            # Ultralytics, ready to run
-make train-rt-detr               # Ultralytics, ready to run
-make train-baseline              # requires MMDetection (see config header)
+make exp                         # lists the available experiments
+make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml
+make eval RUN=<run_id>           # score it with the shared evaluator
 ```
 
-Every target prints a banner with config path, output dir, git commit and date — so each `runs/<name>/` is unambiguously attributable to one pipeline + one commit.
+Each run writes a self-contained `experiments/runs/<run_id>/` holding its resolved config, per-epoch metrics, evaluation and provenance — git commit, dataset split hashes, library versions and GPU. See [docs/training.md](docs/training.md).
 
 ### Toolchain smoke (500-image subset, ~5 min)
 
 ```bash
-python scripts/train.py --prototype --config configs/train_yolo11s_p2.yaml
+make exp CONFIG=configs/experiments/E000_smoke.yaml
 ```
 
 Verifies the Ultralytics + dataset + W&B + callback wiring works end-to-end. NOT representative of any benchmarked pipeline — use `make sanity` (overfit-1-batch) for the correctness signal before a multi-hour run.
@@ -185,7 +184,7 @@ After training, upload `best.pt` to Modal's persistent storage:
 
 ```bash
 modal run src/modal_app/app.py::upload_weights \
-  --local-path runs/spinexr/weights/best.pt
+  --local-path experiments/runs/<run_id>/weights/best.pt
 ```
 
 ### Deploy
@@ -232,12 +231,17 @@ make test    # Run pytest
 
 ```
 SpineXR-ai/
-├── configs/           # YAML configs for data, training, inference
-├── src/spinexr/       # Core Python package
+├── configs/
+│   ├── base/          # shared defaults, one file (extends: takes one parent)
+│   ├── models/        # one per architecture
+│   └── experiments/   # one per experiment — usually 8-15 lines
+├── experiments/runs/  # one self-contained folder per run; the scientific record
+├── src/spinexr/
 │   ├── data/          # DICOM conversion, annotation parsing, splitting
-│   └── training/      # Training and evaluation
-├── src/modal_app/     # Modal.com serverless GPU inference endpoint (preprocess + YOLO + postprocess + Pinecone)
+│   └── experiments/   # config chain, run dirs, shared evaluator, adapters
+├── src/modal_app/     # Modal: inference endpoint, training-set indexer, GPU training
 ├── scripts/           # CLI entry points (called by Makefile)
+├── docs/superpowers/  # design spec + implementation plan
 ├── notebooks/         # EDA and analysis
 ├── tests/             # pytest
 └── data/              # Gitignored — never committed

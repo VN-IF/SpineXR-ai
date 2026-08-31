@@ -1,224 +1,201 @@
-# Training — SpineXR three-pipeline benchmark
+# Training — the experiment runner
 
-This document covers training for the three pipelines benchmarked on VinDr-SpineXR. Each pipeline is identified by its own config under `configs/train_*.yaml`; runs are launched through pipeline-specific make targets so every `runs/<name>/` directory is unambiguously attributable to one pipeline + one git commit.
+Every model is trained through one command, writes into one self-contained
+directory, and is scored by one shared evaluator. That last point is the whole
+design: each framework computes mAP its own way, so a number from Ultralytics
+and a number from MMDetection are two different measurements. Comparing them
+directly and calling the difference a result is the failure this runner exists
+to prevent.
 
----
-
-## 1. The three pipelines
-
-| Pipeline | Role | Architecture | Config | Make target |
-|---|---|---|---|---|
-| **Sparse R-CNN** | Baseline (MICCAI 2021, 33.15% mAP@0.5) | ResNet-50 FPN + learned proposals (300) × 6 iterative stages | `configs/train_sparse_rcnn.yaml` | `make train-baseline` |
-| **YOLO11s + P2** | Challenger — small-object specialist | YOLO11s backbone + 4-level head (P2/4–P5/32) | `configs/train_yolo11s_p2.yaml` | `make train-yolo11s-p2` |
-| **RT-DETR-l** | Challenger — transformer | HGNetv2 + AIFI + Transformer decoder (300 queries) | `configs/train_rt_detr.yaml` | `make train-rt-detr` |
-
-**Comparison protocol:**
-
-- **Identical train/val split** — seed=42 hardcoded in `src/spinexr/constants.py` (`RANDOM_SEED`), study-level stratified via `MultilabelStratifiedShuffleSplit`. All three pipelines see the same 8,371 train / 2,095 val images.
-- **Identical val metrics** — `conf=0.001`, `iou=0.6`, `augment=True` (Ultralytics val defaults; matches the MICCAI 2021 baseline protocol).
-- **Reporting** — every challenger reports Δ-mAP@0.5 vs the Sparse R-CNN baseline, plus per-class Δ-AP50 (the only way to spot rare-class collapse hidden by a 47× imbalance).
+Design rationale: [docs/superpowers/specs/2026-08-28-experiment-infrastructure-design.md](superpowers/specs/2026-08-28-experiment-infrastructure-design.md)
 
 ---
 
-## 2. Architecture overview
-
-```
-scripts/train.py                          ← CLI entry (typer, --config required)
-    └── spinexr.training.train
-            ├── _select_model_class()     ← dispatches RTDETR vs YOLO by name prefix
-            ├── _init_wandb()             ← W&B run with full config
-            ├── _make_metrics_log_callback() ← per-epoch JSONL (loss + per-class AP)
-            ├── _make_last_pt_callback()  ← upload last.pt as W&B artifact
-            ├── train_model()             ← from a pipeline YAML
-            └── train_prototype()         ← 500-image toolchain smoke (NOT a benchmark)
-                    └── ultralytics YOLO.train() or RTDETR.train()
-```
-
-**Execution flow of `train_model(config_path)`:**
-
-1. Load the pipeline YAML; set `RANDOM_SEED` for any data-side RNG.
-2. `_init_wandb()` — start the W&B run with the full config (before ultralytics).
-3. `_select_model_class(model_name)` returns `RTDETR` if the model name starts with `rtdetr`, else `YOLO`.
-4. Instantiate the model (base weights, or checkpoint when resuming).
-5. Register two `on_fit_epoch_end` callbacks:
-   - `_make_metrics_log_callback` → append one line per epoch to `train_metrics.jsonl` (includes per-class AP50, the only signal that catches rare-class collapse).
-   - `_make_last_pt_callback` → upload `last.pt` as a W&B artifact on the final epoch.
-6. `model.train()` runs.
-
----
-
-## 3. Running training
-
-### Pick one pipeline (no default — by design)
+## 1. Run an experiment
 
 ```bash
-make train-list                 # show the three pipelines and their roles
-make train-yolo11s-p2           # YOLO11s + P2 head challenger
-make train-rt-detr              # RT-DETR-l challenger
-make train-baseline             # Sparse R-CNN baseline (needs MMDetection)
+make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml
 ```
 
-`scripts/train.py` does NOT have a default config. This is intentional: every run on disk has to come from a deliberate pipeline choice, not an "I forgot which one I ran" accident. The make target prints a banner with the config path, output dir, git commit short SHA, and timestamp before training starts — that banner is the audit trail.
-
-### Toolchain smoke (500-image subset, ~5 min, no science)
+Called without `CONFIG=`, `make exp` lists what is available. Underneath it is:
 
 ```bash
-python scripts/train.py --prototype --config configs/train_yolo11s_p2.yaml
+python scripts/experiment.py run --config <cfg>            # train
+python scripts/experiment.py run --config <cfg> --seed 43  # a second seed
+python scripts/experiment.py run --config <cfg> --dry-run  # resolve + validate, no GPU
+python scripts/experiment.py eval --run <run_id>           # score with the shared evaluator
 ```
 
-This is NOT a benchmark pipeline. Its purpose is to verify the Ultralytics + dataset + W&B + callback wiring works end-to-end on a short schedule. For the correctness signal before a multi-hour run use `make sanity` (overfit-1-batch).
+`--dry-run` prints the fully resolved config and validates it without touching a
+GPU. Use it whenever you are shaping a new variant.
 
-### Resume an interrupted run
+## 2. Config chain
 
-```bash
-# Auto-detect runs/<name>/weights/last.pt
-python scripts/train.py --config configs/train_yolo11s_p2.yaml --resume
-
-# Explicit checkpoint
-python scripts/train.py --config configs/train_rt_detr.yaml --resume \
-    --weights runs/spinexr_rt_detr_l/weights/last.pt
-```
-
-Ultralytics requires the checkpoint to be loaded directly as the model (`YOLO("last.pt")` or `RTDETR("last.pt")`); the script handles this. If the checkpoint does not exist, a `FileNotFoundError` with an actionable message is raised — training will never silently restart from scratch.
-
----
-
-## 4. Sparse R-CNN baseline — current status
-
-`configs/train_sparse_rcnn.yaml` is a **specification**, not yet a runnable. The current training entry (`scripts/train.py` → `src/spinexr/training/train.py:_select_model_class`) only dispatches Ultralytics YOLO and RTDETR. Bringing Sparse R-CNN online needs:
-
-1. `pip install mmdet>=3.3.0` (and matching mmcv).
-2. A `scripts/yolo2coco.py` converter that reads `data/splits/{train,val}.txt` and emits COCO JSON pointing at the same JPGs (no pixel copy).
-3. A third branch in `_select_model_class` (or a dedicated mmdet path in `train_model`) that dispatches when `framework: mmdet` is set in the YAML, and calls `mmdet.apis.train_detector`.
-
-Until then, `make train-baseline` fails with a clear message pointing at the config header. The two challenger pipelines are independent of that work — they can be trained and evaluated immediately.
-
----
-
-## 5. Experiment tracking (W&B)
-
-After `wandb login`, every `train_model()` call automatically logs:
-
-| What | How |
-|---|---|
-| Full hyperparameter config (the pipeline YAML) | `wandb.init(config=...)` in `_init_wandb()` |
-| Per-epoch loss curves | ultralytics built-in W&B callback (loss names differ per framework: YOLO `box/cls/dfl`, RT-DETR `giou/cls/l1`) |
-| mAP@0.5 and mAP@0.5:0.95 | ultralytics built-in W&B callback |
-| `best.pt` | ultralytics `on_train_end` callback (artifact) |
-| `last.pt` | `_make_last_pt_callback` on the final epoch (artifact) |
-| Per-class AP50/AP50:95 each epoch | `_make_metrics_log_callback` → `train_metrics.jsonl` (the *only* signal that catches rare-class collapse — global mAP is dominated by Osteophytes at 47× imbalance) |
-
-W&B project: **`spinexr`** — configured via `wandb_project` inside each pipeline YAML.
-
-If `wandb` is not installed, training runs normally and tracking is skipped silently.
-
----
-
-## 6. Output structure
+`extends:` takes **one** parent. Walk up the chain, merge child over parent:
 
 ```
-runs/
-├── spinexr_sparse_rcnn/      ← from train_sparse_rcnn.yaml
-├── spinexr_yolo11s_p2/       ← from train_yolo11s_p2.yaml
-│   ├── weights/
-│   │   ├── best.pt           ← highest val mAP checkpoint
-│   │   └── last.pt           ← last epoch (used for resume)
-│   ├── results.csv           ← per-epoch metrics (ultralytics)
-│   ├── train_metrics.jsonl   ← per-epoch metrics + per-class AP (machine-readable)
-│   ├── confusion_matrix.png
-│   └── PR_curve.png
-└── spinexr_rt_detr_l/        ← from train_rt_detr.yaml
+configs/base/default.yaml       shared augmentation, imgsz, workers, seed
+        ↑
+configs/models/yolo11s_p2.yaml  architecture, optimiser, loss weights, freeze
+        ↑
+configs/experiments/E001_...    hypothesis, and what this run changes
 ```
 
-Run names come from `name:` in each pipeline YAML. Each pipeline has its own dir so cross-pipeline comparison is `runs/spinexr_yolo11s_p2/train_metrics.jsonl` vs `runs/spinexr_rt_detr_l/train_metrics.jsonl` — no file collisions.
+A new variant is usually 8-15 lines:
 
-**Checkpoints are never committed to git** — `runs/` and `*.pt` are gitignored. Long-term storage is W&B artifacts.
+```yaml
+extends: experiments/E001_yolo11s_p2_baseline.yaml
+meta:
+  name: yolo11s_p2_mixup015
+  hypothesis: "mixup recovers rare-class AP without hurting small-object localisation"
+  baseline: yolo11s_p2_baseline
+train:
+  mixup: 0.15
+```
 
-### Reading `train_metrics.jsonl`
+Five namespaces exist and no others: `meta`, `framework`, `model`, `data`,
+`train`. **An unknown top-level key is an error, not a warning.** Writing
+`mix_up` instead of `mixup` would otherwise be silently ignored by the
+framework, and you would finish a 12-hour run believing you had tested
+something you never enabled.
+
+`meta.name` is how the leaderboard groups seeds, so two different variants must
+never share one.
+
+## 3. What a run leaves behind
+
+```
+experiments/runs/20260831-0930__yolo11s_p2_baseline__c437e5f/
+├── manifest.json          git   commit, split hashes, env, GPU, timing, status
+├── config.resolved.yaml   git   exactly what ran, after merging
+├── train_metrics.jsonl    git   one line per epoch
+├── REPORT.md              git   auto-generated (PR 2)
+├── NOTES.md               git   yours; never generated, never overwritten
+├── eval/*_metrics.json    git
+├── plots/                 git   aggregate charts only
+├── qualitative/           ignored — patient pixels
+├── weights/               ignored — large
+└── framework/             ignored — raw ultralytics output
+```
+
+The run id is `{timestamp}__{meta.name}__{git_sha}`, with `-dirty` appended when
+the tree was not clean — without that marker the id would advertise a commit
+that does not describe the code that ran. Re-running never overwrites; it
+creates a new directory.
+
+**`qualitative/` is gitignored and that is not negotiable.** VinDr-SpineXR is
+under the PhysioNet Restricted Health Data License, and git does not forget.
+`plots.py::save_qualitative_samples` refuses to write anywhere else.
+
+## 4. Where numbers come from
+
+| Number | Source | Citable? |
+|---|---|---|
+| `eval/*_metrics.json` | `evaluate.py`, via pycocotools | **Yes** — this is the only citable source |
+| `train_metrics.jsonl` `val_map50` | the framework's own validator | **No** — convergence diagnosis and curves only |
+
+The published VinDr-SpineXR baseline (Cao et al., MICCAI 2021, mAP@0.5 = 33.15%)
+is COCO-style AP@0.5. Ultralytics computes mAP differently — 101-point
+interpolation versus trapezoid, different IoU matching — so reading its number
+and setting it beside the paper's, as the old code did, compared two different
+things. pycocotools is the same ruler the paper used.
+
+The evaluation protocol is two frozen values, defined once in
+`src/spinexr/experiments/__init__.py`:
 
 ```python
-import json
-from pathlib import Path
-
-metrics = [
-    json.loads(line)
-    for line in Path("runs/spinexr_yolo11s_p2/train_metrics.jsonl").read_text().splitlines()
-]
-# [{"epoch": 0, "box_loss": 1.23, "cls_loss": 0.45, "dfl_loss": 0.67,
-#   "mAP50": 0.12, "mAP50_95": 0.08,
-#   "AP50_Osteophytes": 0.24, "AP5095_Osteophytes": 0.08, ...}, ...]
+PROTOCOL_VERSION = 1
+PROTOCOL = {"score_threshold": 0.001, "max_det": 300}
 ```
 
-For RT-DETR runs the loss key names are `giou_loss`, `cls_loss`, `l1_loss` (set by the trainer's `loss_names`) — the callback is loss-name-agnostic.
+TTA is deliberately absent: the three frameworks implement it differently, so
+calling them "the same protocol" would be false. An NMS IoU threshold is absent
+too — it is meaningless for the DETR family, which uses set prediction and no
+NMS. How a model produces its final box set is a property of the model,
+recorded in `model:`, not a property of the measurement.
 
----
+Changing either value means bumping `PROTOCOL_VERSION`; the leaderboard groups
+by version and never ranks across versions, so old numbers keep their meaning.
 
-## 7. Sanity check before every long run (`make sanity`)
+## 5. Before a long run
 
 ```bash
-make sanity
-# or
-python scripts/sanity_overfit.py --n-images 16 --epochs 30
+make preflight   # config validation; GPU checks auto-skip on a CPU box
+make sanity      # overfit one batch — catches label/preprocessing bugs
+make exp CONFIG=configs/experiments/E000_smoke.yaml   # full pipeline, 3 epochs, 320px
 ```
 
-`scripts/sanity_overfit.py` builds a 16-image mini-batch from `data/splits/train.txt` (only images with at least one bbox), turns OFF every augmentation, and trains YOLO11s on it for 30 epochs at a higher LR. Success: **each of box / cls / dfl loss drops by > 70%** between epoch 1 and 30. If they don't, something upstream of training is broken — most often:
+`E000_smoke` replaces the old `--prototype` flag. It is an ordinary experiment
+rather than a separate code path, so the thing being smoke-tested is the thing
+that actually runs. It leaves `device` unset, so it uses a GPU where one exists
+and CPU otherwise. **Never cite its numbers.**
 
-- Labels misaligned with images (x/y swap, wrong image dims).
-- Class IDs out of range or off-by-one.
-- Image preprocessing destroying the signal (e.g. percentile clip wiping a class).
-- `data.yaml` pointing at the wrong split.
+## 6. Training on a GPU you do not own
 
-Exits with code `2` on failure, so it is safe to chain in front of a long run: `make sanity && make train-yolo11s-p2`. Five minutes here saves a wasted overnight run — this was the failure mode of the prior YOLO11x experiment.
-
----
-
-## 8. Evaluation (`make eval`)
+The local machine has a 4 GB RTX 3050 whose driver predates the installed torch
+build, so CUDA is unavailable there. Runs go to a Modal T4 (16 GB):
 
 ```bash
-make eval                                            # val split, auto-pick best.pt
-make eval SPLIT=test                                 # official VinDr-SpineXR test (2,077 images)
-make eval WEIGHTS=runs/spinexr_yolo11s_p2/weights/best.pt
+modal run src/modal_app/train.py::check                          # wiring, CPU, ~free
+modal run src/modal_app/train.py::upload_dataset                 # once, ~2.3 GB
+modal run src/modal_app/train.py::train --config configs/experiments/E000_smoke.yaml
+modal run src/modal_app/train.py::evaluate --run-id <run_id>
+modal run src/modal_app/train.py::download_runs                  # bring results back for git
 ```
 
-`scripts/evaluate.py` writes `eval_<split>.json` next to the weights with global mAP@0.5 / mAP@0.5:0.95 and per-class AP50 / AP50:0.95 for all 7 lesion classes.
+The container runs the same `scripts/experiment.py` command as a local run —
+there is no separate cloud training path to drift out of sync.
 
-**Default thresholds** (in `src/spinexr/training/evaluate.py`):
+Only `data/interim` and `data/splits` are uploaded, about 2.3 GB. `data/raw` is
+37 GB of DICOMs that training never reads, because `make convert` already turned
+them into `data/interim`.
 
-| Param | Value | Why |
-|---|---|---|
-| `conf` | `0.001` | Matches Ultralytics `model.val()` default and the MICCAI 2021 protocol (33.15% baseline). A higher `conf` (e.g. 0.25) under-counts recall and silently makes the model look worse. |
-| `iou` | `0.6` | NMS IoU; same protocol. |
-| `augment` | `True` | Test-time augmentation. Typically +1-3 mAP for medical detection at the cost of ~3-4× val time. Pass `--no-augment` for fast smoke tests. |
+Budget: the free tier is roughly 50 T4-hours a month, and a full 120-epoch E001
+is an estimated 10-12 of them. Stop what you are not watching.
 
-Pair every reported number with the `(split, conf, iou, augment)` tuple printed in the script header — comparing mAPs computed under different protocols is meaningless.
+## 7. Adding a model
 
----
+Same framework (Ultralytics covers YOLO and RT-DETR): add
+`configs/models/<arch>.yaml` and an experiment that extends it. No code.
 
-## 9. Makefile cheat sheet
+A different framework: add an adapter under
+`src/spinexr/experiments/adapters/`, register it with `@register("name")`, and
+implement two methods.
 
-```bash
-make data                         # full data pipeline (organize → convert → labels → split → validate)
-make split                        # just the split step
-make sanity                       # overfit-1-batch sanity (run BEFORE every multi-hour training)
-make preflight                    # CPU schema/safety tests; GPU smoke tests auto-skip when no GPU
-
-make train-list                   # show the three pipelines
-make train-baseline               # Sparse R-CNN — MICCAI 2021 baseline (33.15% mAP@0.5)
-make train-yolo11s-p2             # YOLO11s + P2 challenger
-make train-rt-detr                # RT-DETR-l challenger
-
-make eval                         # eval on val, auto-pick best.pt
-make eval SPLIT=test              # eval on the official test set
+```python
+def fit(self, cfg, run) -> None: ...            # train; write checkpoints and per-epoch JSONL
+def predict(self, cfg, run, split) -> Path: ... # write COCO detections; return the path
 ```
 
----
+**An adapter must not compute metrics.** It emits raw predictions; `evaluate.py`
+turns them into numbers. That is what makes a cross-framework comparison mean
+anything.
 
-## 10. Pre-flight checklist (before kicking a multi-hour run)
+Three conventions a new adapter has to honour, each a place where a silent
+mismatch produces a wrong table without ever crashing:
 
-- [ ] Dataset prepared: `make data` (organize → convert → labels → split → validate)
-- [ ] `configs/data.yaml` points to the correct `path` for your data directory
-- [ ] `wandb login` completed (or `WANDB_API_KEY` set in environment)
-- [ ] GPU available: `device: 0` in the pipeline YAML, or change to `device: cpu` for local testing
-- [ ] `make preflight` passes (schema/safety tests for both Ultralytics pipelines)
-- [ ] `make sanity` passes (loss collapses on a 16-image mini-batch)
-- [ ] Pipeline target intentional (`make train-yolo11s-p2` or `make train-rt-detr`) — the banner output confirms it
+1. **Coordinates** are pixels of the JPG in `data/interim/images/`, letterbox
+   padding removed. Not the original DICOM — `convert_dicoms.py` already resized
+   to 1024 on the long side.
+2. **`category_id` is 0-based**, matching `configs/classes.yaml`. COCO
+   conventionally starts at 1; an off-by-one shifts every per-class AP onto a
+   neighbouring class while global mAP still looks plausible.
+3. **`image_id`** comes from `coco.image_id_for()` — a hash of the image path.
+   Never Python's `hash()`, which is salted per process, so predictions from one
+   run would match no ground truth in the next and produce mAP 0.0 silently.
+
+`train_metrics.jsonl` must carry `epoch` and `val_map50` on every line;
+`losses` is free-form. The convergence rules read exactly those two fields and
+would silently never fire without them. Adapter tests enforce this.
+
+## 8. Class imbalance
+
+Offline oversampling is **off by default** (`scripts/split_dataset.py`,
+`--max-oversample 1`). It duplicated lines in `train.txt`, which only the
+Ultralytics adapter reads — mmdet and HF consume COCO JSON and never saw it — so
+enabling it made the frameworks train on different class distributions of a
+46×-imbalanced dataset, quietly invalidating the comparison.
+
+Class balance belongs in per-model loss weighting, which all three frameworks
+can express. Turning oversampling back on is allowed and changes
+`splits_sha256`, which is what makes the resulting run visibly non-comparable.

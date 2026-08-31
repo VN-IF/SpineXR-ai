@@ -7,12 +7,14 @@ Lần trước (YOLO11x, batch=2) chạy 30h ra mAP50 = 0.245. Giờ pipeline c�
 ```bash
 make preflight    # automated config + GPU smoke checks (~1 phút trên GPU box)
 make sanity       # overfit-1-batch (~5 phút trên GPU box)
-make train        # full 150-epoch run
-make eval         # mAP@0.5 + per-class AP50 trên val
-make eval SPLIT=test    # 1 lần duy nhất, không retune sau bước này
+make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml   # full run
+make eval RUN=<run_id>              # mAP@0.5 + per-class AP50 trên val
+make eval RUN=<run_id> SPLIT=test   # 1 lần duy nhất, không retune sau bước này
 ```
 
-`make preflight && make sanity && make train` đảm bảo training chỉ start nếu cả hai lớp pass — exit code khác 0 chặn make train.
+`make preflight && make sanity && make exp CONFIG=...` đảm bảo training chỉ start nếu cả hai lớp pass — exit code khác 0 chặn bước sau.
+
+Ngoài ra `manifest.json` của mỗi run ghi sẵn `test_eval_count`. Luật kỷ luật tập test cộng dồn con số đó trên mọi run cùng `meta.name`: chấm 30 kiến trúc lên tập test 2077 ảnh rồi chọn cái cao nhất thì con số công bố bị thổi phồng bởi chính thao tác chọn.
 
 ---
 
@@ -71,18 +73,16 @@ Bảng triệu chứng → nguyên nhân khi sanity fail:
 `deterministic: false` → 2 lần cùng `seed: 42` vẫn khác mAP ±0.01-0.03 do cuDNN. Không có noise floor, không thể nói "config mới tăng mAP 0.05" là tín hiệu hay nhiễu.
 
 ```bash
-make train
-mv runs/spinexr_yolo11s runs/spinexr_yolo11s_seed42_run1
+make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml
 
-make train
-mv runs/spinexr_yolo11s runs/spinexr_yolo11s_seed42_run2
+python scripts/experiment.py run --config configs/experiments/E001_yolo11s_p2_baseline.yaml --seed 43
 ```
 
 ```python
 import json
 def best_map50(run):
     return max(json.loads(l)['mAP50']
-               for l in open(f'runs/{run}/train_metrics.jsonl'))
+               for l in open(f'experiments/runs/{run}/train_metrics.jsonl'))
 print(f'Δ noise floor = {abs(best_map50("..._run1") - best_map50("..._run2")):.4f}')
 # Quy tắc: chỉ tin các thay đổi config có Δ mAP > 2× noise floor.
 ```
@@ -96,9 +96,9 @@ Không có 2 × 30h? Rút gọn: `epochs: 30 fraction: 0.2` đo cận trên (ng�
 - **W&B resume continuity** — cần wandb login + network. Cách verify thủ công:
 
   ```bash
-  python scripts/train.py                     # đến giữa thì Ctrl+C
-  ls runs/spinexr_yolo11s/wandb_id.txt        # phải tồn tại
-  python scripts/train.py --resume
+  make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml   # Ctrl+C giữa chừng
+  # --resume CHƯA có (thoát mã 2 thay vì làm nửa vời). Đây là hạng mục
+  # đầu tiên của PR 2 — bắt buộc trước khi chạy trên GPU interruptible.
   ```
 
   Trên W&B UI → project `spinexr` → **chỉ 1 run duy nhất**, loss curves liền mạch.
@@ -118,4 +118,4 @@ Khi `make preflight` hoặc `make sanity` fail, attach:
 - `python -c "import ultralytics; print(ultralytics.__version__)"`
 - `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`
 - Output đầy đủ của make command (`make preflight 2>&1 | tee preflight.log`)
-- Commit hash của pipeline config bạn đang chạy (`git log -1 --format=%H -- configs/train_yolo11s_p2.yaml`, hoặc thay bằng file pipeline tương ứng — `train_rt_detr.yaml` / `train_sparse_rcnn.yaml`)
+- Không cần chép tay commit hash nữa: `manifest.json` của mỗi run đã ghi `git_commit`, `git_dirty`, `splits_sha256`, `env` và `protocol_version`.

@@ -350,7 +350,7 @@ The class distribution also surfaces imbalance (e.g. `Vertebral collapse` at onl
 └──────┬───────────────────────────┘
        │ make validate  (read-only: leakage + label content)
        ▼
-        ✓ Ready for make train
+        ✓ Ready for make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml
 ```
 
 ## Cross-cutting design principles

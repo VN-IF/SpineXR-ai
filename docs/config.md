@@ -11,9 +11,10 @@ Detailed explanation of configuration files in the SpineXR AI service.
 | `pyproject.toml` | Project metadata + dependencies + tool config | When adding/removing packages or changing tool settings |
 | `configs/data.yaml` | Ultralytics YOLO dataset config | When changing data structure or number of classes |
 | `configs/classes.yaml` | Class id ↔ label mapping (single source of truth) | When the class taxonomy changes |
-| `configs/train_sparse_rcnn.yaml` | **Baseline** — Sparse R-CNN (MICCAI 2021, 33.15%) | When tuning the published-baseline reproduction |
-| `configs/train_yolo11s_p2.yaml` | Challenger — YOLO11s + P2 head | When tuning the small-object challenger |
-| `configs/train_rt_detr.yaml` | Challenger — RT-DETR-l | When tuning the transformer challenger |
+| `configs/base/default.yaml` | Shared augmentation policy, imgsz, workers, seed | When a setting should apply to every model |
+| `configs/models/*.yaml` | One per architecture: optimiser, loss weights, freeze | When tuning a model family |
+| `configs/experiments/*.yaml` | One per experiment: hypothesis + what it changes | Every time you try something new (usually 8-15 lines) |
+| `src/spinexr/experiments/__init__.py` | The frozen evaluation protocol (2 values) | Almost never — changing it means bumping PROTOCOL_VERSION |
 | `configs/yolo11s-p2.yaml` | YOLO11+P2 model architecture (used by the YOLO11s+P2 train config) | When changing the P2 detection head structure |
 | `.env` | Secrets + per-environment values | On each machine/environment |
 | `.env.example` | Template for `.env` (committed to git) | When adding a new env var |
@@ -216,7 +217,7 @@ COPY pyproject.toml .
 # Training stage: full install
 FROM base AS train
 RUN pip install -e ".[dev]"
-CMD ["python", "scripts/train.py", ...]
+CMD ["python", "scripts/experiment.py", "run", "--config", ...]
 ```
 
 This project's actual inference path runs on Modal.com serverless (see `src/modal_app/`), which builds its own minimal image inside the Modal Image definition — no local Docker `api` stage needed. The Docker setup here is train-only.
@@ -317,7 +318,7 @@ Acts as the "single entry point" for all workflows:
 ```makefile
 make setup       # Create venv + install dependencies
 make data        # Data pipeline: organize → convert → labels → split
-make train       # Train the YOLO model
+make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml
 make deploy      # Deploy to Modal.com
 make docker-*    # Docker workflows (build, train, api)
 make lint        # Run ruff
