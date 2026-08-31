@@ -49,7 +49,19 @@ train_image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("libgl1", "libglib2.0-0", "git")
     .pip_install(
-        "ultralytics==8.4.38",  # pinned: see the note below
+        # Pinned exactly, not floated. The first T4 run resolved 8.4.136 while
+        # the laptop had 8.4.38, and the two disagree on the shape of
+        # trainer.tloss -- which silently produced an empty metrics file. For a
+        # benchmark the risk is worse than a lost log: two models compared
+        # across a library upgrade differ by more than their architecture.
+        #
+        # torch is deliberately NOT pinned: Modal resolves the build matching
+        # its CUDA driver, and forcing a version risks a container that cannot
+        # see the GPU at all -- the exact failure this file exists to escape.
+        # It floats (2.13.0 here vs 2.11.0 locally), but identically for every
+        # run through this image, so the comparison set stays internally
+        # consistent. Each manifest records the resolved version.
+        "ultralytics==8.4.38",
         "pycocotools>=2.0.7",
         "matplotlib>=3.7.0",
         "opencv-python-headless>=4.8.0",
