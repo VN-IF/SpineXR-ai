@@ -1,0 +1,10 @@
+# Heavy or licence-restricted artefacts. The scientific record -- manifest,
+# resolved config, per-epoch metrics, eval metrics, REPORT.md -- IS tracked.
+runs/*/weights/
+runs/*/framework/
+
+# Patient pixels: PhysioNet Restricted Health Data License. Never commit.
+runs/*/qualitative/
+
+# Raw detections; regenerate with `experiment.py eval`.
+runs/*/eval/*_predictions.json

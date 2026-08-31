@@ -9,8 +9,8 @@ import yaml
 from spinexr.experiments.adapters import get_adapter, register
 from spinexr.experiments.adapters.ultralytics import (
     _model_class,
-    limited_data_yaml,
     make_metrics_callback,
+    materialize_data_yaml,
 )
 from spinexr.experiments.run import create_run
 
@@ -42,48 +42,67 @@ class TestModelDispatch:
         assert _model_class("RTDETR-L.pt").__name__ == "RTDETR"
 
 
-class TestLimitTrainImages:
-    """`limit_train_images` is ours, not an ultralytics kwarg.
+class TestDatasetMaterialisation:
+    """Ultralytics 8.4 leaves a bare relative path-list entry VERBATIM.
 
-    Forwarding it would be a no-op: the smoke config would silently train on
-    all 6720 images, take hours instead of minutes, and still report success.
+    Only a leading "./" is rewritten (to the txt file's parent); anything else
+    is resolved against the current working directory. The repo's splits hold
+    lines like `interim/images/train/x.jpg` while the images live under
+    `data/interim/...`, so from the repo root ultralytics discards every image
+    as corrupt -- and does not fail. It trains on nothing and reports success.
     """
 
     def _dataset(self, tmp_dir, n_lines):
+        for split in ("train", "val"):
+            (tmp_dir / "interim" / "images" / split).mkdir(parents=True, exist_ok=True)
         splits = tmp_dir / "splits"
         splits.mkdir(parents=True, exist_ok=True)
-        (splits / "train.txt").write_text("\n".join(f"img{i}.jpg" for i in range(n_lines)) + "\n")
+        for split in ("train", "val"):
+            lines = [f"interim/images/{split}/img{i}.jpg" for i in range(n_lines)]
+            (splits / f"{split}.txt").write_text("\n".join(lines) + "\n")
         source = tmp_dir / "data.yaml"
         source.write_text(
-            yaml.safe_dump({"path": ".", "train": "splits/train.txt", "val": "splits/train.txt"})
+            yaml.safe_dump({"path": ".", "train": "splits/train.txt", "val": "splits/val.txt"})
         )
         return source
 
-    def test_no_limit_returns_the_original_yaml(self, tmp_dir):
+    def test_entries_are_rewritten_as_absolute_paths(self, tmp_dir):
+        source = self._dataset(tmp_dir, 4)
+        run = create_run("m", root=tmp_dir)
+
+        result = materialize_data_yaml({"yaml": source}, run)
+
+        spec = yaml.safe_load(result.read_text())
+        lines = Path(spec["train"]).read_text().strip().splitlines()
+        assert all(Path(line).is_absolute() for line in lines), lines
+
+    def test_val_is_rewritten_too(self, tmp_dir):
+        source = self._dataset(tmp_dir, 4)
+        run = create_run("m", root=tmp_dir)
+
+        result = materialize_data_yaml({"yaml": source}, run)
+
+        spec = yaml.safe_load(result.read_text())
+        assert Path(Path(spec["val"]).read_text().splitlines()[0]).is_absolute()
+
+    def test_limit_truncates_train_only(self, tmp_dir):
         source = self._dataset(tmp_dir, 10)
         run = create_run("m", root=tmp_dir)
 
-        result = limited_data_yaml({"yaml": source, "limit_train_images": None}, run)
-
-        assert result == source
-
-    def test_limit_writes_a_truncated_split(self, tmp_dir):
-        source = self._dataset(tmp_dir, 10)
-        run = create_run("m", root=tmp_dir)
-
-        result = limited_data_yaml({"yaml": source, "limit_train_images": 3}, run)
+        result = materialize_data_yaml({"yaml": source, "limit_train_images": 3}, run)
 
         spec = yaml.safe_load(result.read_text())
         assert len(Path(spec["train"]).read_text().strip().splitlines()) == 3
+        assert len(Path(spec["val"]).read_text().strip().splitlines()) == 10
 
-    def test_subset_lives_inside_the_run_not_in_data_splits(self, tmp_dir):
-        source = self._dataset(tmp_dir, 10)
+    def test_output_lives_inside_the_run_not_in_data_splits(self, tmp_dir):
+        source = self._dataset(tmp_dir, 4)
         run = create_run("m", root=tmp_dir)
 
-        result = limited_data_yaml({"yaml": source, "limit_train_images": 3}, run)
+        result = materialize_data_yaml({"yaml": source, "limit_train_images": 3}, run)
 
         assert run.framework_dir in result.parents
-        assert list((tmp_dir / "splits").glob("*subset*")) == []
+        assert sorted(p.name for p in (tmp_dir / "splits").iterdir()) == ["train.txt", "val.txt"]
 
 
 class TestTrainMetricsContract:

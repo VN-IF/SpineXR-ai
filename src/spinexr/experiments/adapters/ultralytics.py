@@ -60,38 +60,62 @@ def _model_class(arch: str):
     return RTDETR if str(arch).lower().startswith("rtdetr") else YOLO
 
 
-def limited_data_yaml(data_ns: dict, run) -> Path:
-    """Return the dataset YAML to train on, honouring `data.limit_train_images`.
+def materialize_data_yaml(data_ns: dict, run) -> Path:
+    """Write a run-local dataset YAML whose split files hold ABSOLUTE paths.
 
-    `limit_train_images` is ours, not an ultralytics argument, so it cannot
-    simply be forwarded — it has to become a real, smaller split. Without this
-    the smoke config would silently train on all 6720 images and take hours
-    instead of minutes, while still reporting success.
+    Two problems are solved here, and the first one is not ours.
 
-    The truncated split and its YAML are written inside the run's framework/
-    directory, so the run stays self-describing and nothing leaks into
-    data/splits/.
+    Ultralytics 8.4 resolves a path-list entry by substituting the txt file's
+    parent for a leading "./" and otherwise leaving the line VERBATIM, so a
+    bare relative entry is resolved against the current working directory.
+    The repo's splits contain lines like `interim/images/train/<hash>.jpg`
+    while the images live under `data/interim/...`, so training from the repo
+    root makes ultralytics discard every image as "corrupt: No such file or
+    directory" -- and it does not fail, it trains on nothing and reports
+    success. Rewriting the entries as absolute paths removes the dependence
+    on the working directory entirely.
+
+    The repo's own split format is deliberately left alone: coco.py, plots.py
+    and the predict path all join it against a data root, where relative
+    entries are correct and portable.
+
+    Second, `data.limit_train_images` is ours rather than an ultralytics
+    argument, so it cannot be forwarded — it has to become a genuinely
+    smaller split. Without that the smoke config would train on all 6720
+    images and take hours while still reporting success.
+
+    Everything is written inside the run's framework/ directory, so the run
+    stays self-describing and nothing leaks into data/splits/.
     """
     import yaml
 
-    source_yaml = Path(data_ns["yaml"])
-    limit = data_ns.get("limit_train_images")
-    if not limit:
-        return source_yaml
-
+    source_yaml = Path(data_ns["yaml"]).resolve()
     spec = yaml.safe_load(source_yaml.read_text())
     data_root = (source_yaml.parent / spec.get("path", ".")).resolve()
-    train_rel = spec["train"]
 
-    lines = [ln for ln in (data_root / train_rel).read_text().splitlines() if ln.strip()]
-    subset_dir = run.framework_dir / "subset"
-    subset_dir.mkdir(parents=True, exist_ok=True)
-    subset_txt = subset_dir / "train_subset.txt"
-    subset_txt.write_text("\n".join(lines[:limit]) + "\n")
+    out_dir = run.framework_dir / "dataset"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    limit = data_ns.get("limit_train_images")
+
+    for split in ("train", "val", "test"):
+        rel = spec.get(split)
+        if not rel:
+            continue
+        source_split = (data_root / rel).resolve()
+        if not source_split.exists():
+            continue
+
+        lines = [ln.strip() for ln in source_split.read_text().splitlines() if ln.strip()]
+        absolute = [str((data_root / ln).resolve()) for ln in lines]
+        if split == "train" and limit:
+            absolute = absolute[:limit]
+
+        split_txt = out_dir / f"{split}.txt"
+        split_txt.write_text("\n".join(absolute) + "\n")
+        spec[split] = str(split_txt)
 
     spec["path"] = str(data_root)
-    spec["train"] = str(subset_txt)
-    out = subset_dir / "data.yaml"
+    out = out_dir / "data.yaml"
     out.write_text(yaml.safe_dump(spec, sort_keys=False))
     return out
 
@@ -103,7 +127,7 @@ class UltralyticsAdapter:
     def fit(self, cfg: dict, run) -> None:
         arch = cfg["model"]["arch"]
         data_ns = cfg["data"]
-        data_yaml = limited_data_yaml(data_ns, run)
+        data_yaml = materialize_data_yaml(data_ns, run)
 
         model = _model_class(arch)(arch)
         model.add_callback("on_fit_epoch_end", make_metrics_callback(run.train_metrics_path))
