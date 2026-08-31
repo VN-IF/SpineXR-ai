@@ -21,8 +21,11 @@
 *.onnx
 *.engine
 *.torchscript
-runs/
-weights/
+# Root-level only. Without the leading slash this pattern matches at ANY
+# depth, which silently swallowed experiments/runs/ -- the entire scientific
+# record. Per-run heavy artefacts are excluded by experiments/.gitignore.
+/runs/
+/weights/
 wandb/
 mlruns/
 
