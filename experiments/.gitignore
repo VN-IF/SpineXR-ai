@@ -8,3 +8,8 @@ runs/*/qualitative/
 
 # Raw detections; regenerate with `experiment.py eval`.
 runs/*/eval/*_predictions.json
+
+# Smoke runs verify wiring, not models. E000_smoke's own header says never to
+# cite its numbers, so keeping its record here would put noise in the one
+# directory whose value is signal. Swept in once by a `git add -A`.
+runs/*__smoke__*/
