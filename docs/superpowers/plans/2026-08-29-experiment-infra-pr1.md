@@ -10,6 +10,41 @@
 
 **Spec:** [docs/superpowers/specs/2026-08-28-experiment-infrastructure-design.md](../specs/2026-08-28-experiment-infrastructure-design.md)
 
+## Status — 2026-08-31
+
+**Tasks 1-12 complete and committed on `refactor/experiment-infrastructure`. Task 13 (docs) is the only one left.**
+
+Suite: `4 failed, 234 passed, 7 skipped`. The 4 are the known-red baseline described below, unchanged.
+
+The Task 10 gate passed on CPU (`E000_smoke`, imgsz 320, 500 images, 3 epochs, 963 s), producing
+run `20260831-0930__smoke__1b79684` with a complete manifest, per-epoch metrics, `weights/best.pt`
+and `eval/val_metrics.json`. It caught four bugs that no unit test would have — see the commit log
+between `825f302` and `57cb8ac`:
+
+1. Split entries are relative, and ultralytics 8.4 leaves a bare relative path-list line verbatim.
+   Training discarded every image, exited 0, and would have recorded `status: done`.
+2. `on_fit_epoch_end` fires twice for the final epoch — 4 lines for 3 epochs, which would corrupt
+   the best-epoch calculation the PR 2 convergence rules rest on.
+3. `.gitignore` had `runs/` unanchored, so it matched at any depth and swallowed
+   `experiments/runs/` — the entire scientific record.
+4. pycocotools' `-1` sentinel reached `map50_95`. It sorts below 0, so a model that detected
+   nothing would have ranked below one scoring zero.
+
+**Two deviations from this plan, both deliberate and both already reflected above:**
+
+- Task 9 turned out to be a default change (`--max-oversample` 8 → 1), not a deletion.
+  `compute_image_oversample_factors` and its four tests stay.
+- `materialize_data_yaml` replaced the planned `limited_data_yaml`: it now rewrites train, val and
+  test as absolute paths on every run, not only when truncating.
+
+**Known blocker for real training:** the local GPU is an RTX 3050 Laptop with 4096 MiB, not the
+"RTX 4060 8GB" every inherited config comment claims, and `torch 2.11.0+cu130` is newer than driver
+555.97 (CUDA 12.5), so `torch.cuda.is_available()` is False. Every `batch:` in `configs/models/`
+is calibrated for 8 GB and expected to OOM at imgsz=1024. This is why the Lightning.ai route is
+being explored — see `docs/superpowers/notes/2026-08-31-lightning-ai.md`.
+
+---
+
 ## Global Constraints
 
 - **Run tests and linters from WSL, not Git Bash.** `.venv/bin/*` shebangs are hardcoded to `/mnt/d/.../.venv/bin/python` and do not resolve under MSYS2. `git` commands are fine from either shell. Invoke via:
