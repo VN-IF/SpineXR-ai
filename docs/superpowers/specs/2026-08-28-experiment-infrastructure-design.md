@@ -423,7 +423,7 @@ vững** — chỉ mất phần nhìn, không mất dữ liệu, và C3/C4 vẫn
 
 | # | Luật | Mức | Ý nghĩa |
 |---|---|---|---|
-| C1 | Hai run đem so nhau có `splits_sha256` khác nhau | FAIL | Đo trên dữ liệu khác nhau, so sánh vô hiệu |
+| C1 | Hai run đem so nhau khác `splits_sha256` **hoặc** khác `preprocessing.content_sha256` | FAIL | Đo trên dữ liệu khác nhau, so sánh vô hiệu |
 | C2 | Trên 50% GT của một class rơi vào background | WARN | Class sụp đổ, mAP toàn cục đang che giấu |
 | C3 | Best epoch dưới 20% lịch trình | WARN | LR quá cao hoặc schedule thừa |
 | C4 | Best epoch là epoch cuối | WARN | Chưa hội tụ, nên tăng epochs |
@@ -442,6 +442,18 @@ báo cáo 33.15% trên tập test dùng đúng một lần. Cơ chế giữ ở 
 **C6 cộng dồn trên toàn bộ run cùng `meta.name`, không đọc một run.** Chấm test cho ba seed của cùng
 một thí nghiệm vẫn là tiêu ba lần ngân sách test của thí nghiệm đó. `test_eval_count` cũng là **trường
 duy nhất của manifest bị ghi lại sau khi run kết thúc** — mọi trường khác viết một lần rồi bất biến.
+
+**Vì sao C1 phải so hai hash chứ không một.** `splits_sha256` băm **danh sách đường dẫn**. Chạy
+lại `make convert` với clip limit CLAHE khác, hay đổi số kênh, thì mọi file split **giống hệt từng
+byte** trong khi mọi ảnh phía sau đã đổi — C1 sẽ im lặng và hai run trên dữ liệu nhìn khác hẳn nhau
+vẫn được so như thể cùng dataset. `scripts/convert_dicoms.py` ghi
+`data/interim/preprocessing.json` (tham số chuyển đổi + hash trên một mẫu ảnh tất định), manifest
+mang theo trong trường `preprocessing`, và C1 so cả hai.
+
+Lỗ này mở ra đúng vào lúc bắt đầu thí nghiệm tiền xử lý — và đó là việc sắp làm, vì đo trên nhãn
+cho thấy CLAHE (cân bằng histogram *cục bộ*) xoá đúng loại quan hệ cường độ *toàn cục* định nghĩa
+Vertebral collapse và Spondylolysthesis, hai lớp yếu nhất và là hai lớp có **0%** bbox thuộc bucket
+"small" của COCO.
 
 **C5 lấy phương sai từ các run cùng `meta.name`, cùng protocol version**, quét từ manifest. Dưới hai
 seed thì in "chưa có ước lượng phương sai — cần seed thứ hai". Ở 10-20 giờ một run trên một 4060,

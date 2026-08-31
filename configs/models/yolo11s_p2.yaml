@@ -1,10 +1,22 @@
 # MODEL: YOLO11s + P2 head — small-object specialist.
 #
 # Role in the comparison:
-#   Tests the hypothesis that adding a stride-4 detection head improves
-#   rare-class AP50 for Foraminal stenosis (387 bbox, median area 7,128 px²)
-#   and Osteophytes (12,556 bbox, median area 5,966 px²) without giving up
-#   head-class accuracy.
+#   Tests whether a stride-4 detection head improves AP50 on SMALL boxes.
+#
+#   Measured on our own labels (COCO area buckets, the same ones AP_small in
+#   eval/*_metrics.json uses), small is almost entirely Osteophytes:
+#
+#     class                    n      median area   small  medium  large
+#     Osteophytes          12451            1,549     33%     66%      1%
+#     Foraminal stenosis     385            3,526      9%     85%      6%
+#     Vertebral collapse     266           16,741      0%     11%     89%
+#     Spondylolysthesis      279           16,595      0%     21%     79%
+#
+#   The six rare classes are 4.1% small combined. So P2 is a bet on the HEAD
+#   class, not on the rare ones -- a finer stride cannot help boxes that were
+#   never small. An earlier version of this comment claimed the opposite by
+#   conflating "small" with "rare"; in this dataset they are close to
+#   opposites, and the rare-class failure is scarcity, not resolution.
 #
 # Baseline to beat:
 #   Sparse R-CNN, 33.15% mAP@0.5 (Cao et al., MICCAI 2021). Report

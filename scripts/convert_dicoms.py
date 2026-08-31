@@ -9,8 +9,16 @@ Usage:
 
 import typer
 
-from spinexr.constants import DEFAULT_IMAGE_SIZE, INTERIM_DIR, RAW_DIR
+from spinexr.constants import (
+    CLAHE_CLIP_LIMIT,
+    CLAHE_TILE_GRID,
+    DEFAULT_IMAGE_SIZE,
+    INTERIM_DIR,
+    JPEG_QUALITY,
+    RAW_DIR,
+)
 from spinexr.data.dicom_converter import convert_directory
+from spinexr.data.provenance import write_fingerprint
 
 app = typer.Typer()
 
@@ -36,13 +44,28 @@ def main(
             typer.echo(f"✗ {input_dir} does not exist. Run 'make organize' first.")
             raise typer.Exit(1)
 
-        typer.echo(f"\n{'='*60}")
+        typer.echo(f"\n{'=' * 60}")
         typer.echo(f"Converting {s} split: {input_dir}")
         typer.echo(f"Output: {output_dir}")
-        typer.echo(f"{'='*60}")
+        typer.echo(f"{'=' * 60}")
 
         convert_directory(input_dir, output_dir, metadata_path, target_size, n_samples, workers)
 
+    # Fingerprint the result. Without it a preprocessing change is invisible to
+    # every downstream comparison: split files list PATHS, so they stay
+    # byte-identical while the pixels behind them change, and two runs on
+    # visibly different data compare as though they shared a dataset.
+    fingerprint = write_fingerprint(
+        INTERIM_DIR,
+        {
+            "target_size": target_size,
+            "clahe_clip_limit": CLAHE_CLIP_LIMIT,
+            "clahe_tile_grid": list(CLAHE_TILE_GRID),
+            "jpeg_quality": JPEG_QUALITY,
+            "channels": 1,
+        },
+    )
+    typer.echo(f"✓ Preprocessing fingerprint: {fingerprint}")
     typer.echo("\n✓ DICOM conversion complete!")
 
 

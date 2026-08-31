@@ -142,6 +142,18 @@ def split_hashes(splits_dir: Path) -> dict[str, str]:
     return out
 
 
+def preprocessing_fingerprint(interim_dir: Path) -> dict | None:
+    """The fingerprint of the images this run trained on, for the manifest.
+
+    splits_sha256 hashes the path LIST, so it cannot see a change in the
+    pixels. Without this, re-running conversion with different CLAHE
+    settings produces runs that compare as if they shared a dataset.
+    """
+    from spinexr.data.provenance import read_fingerprint
+
+    return read_fingerprint(interim_dir)
+
+
 def _env() -> dict[str, str]:
     """Library and hardware versions, collected generically. Never fatal."""
     env = {"python": platform.python_version()}

@@ -1,9 +1,15 @@
 # YOLO11 with P2/4 - P5/32 detection heads (small-object optimized).
 #
-# Why P2: 61.35% of VinDr-SpineXR train bboxes are <32px on imgsz=1024
-# (EDA §5.2). Stride-8 (P3) covers ≥8px; adding stride-4 (P2) extends the
-# detectable floor to ~4px, matching the smallest Foraminal stenosis /
-# Osteophytes bboxes (median areas 7,128 / 5,966 px²).
+# Why P2: stride-8 (P3) covers boxes down to ~8px; adding stride-4 (P2)
+# extends the detectable floor to ~4px.
+#
+# On WHICH boxes this pays off, measured by COCO area -- the same rule
+# AP_small in eval/*_metrics.json uses -- 27.5% of train boxes are small, and
+# they are overwhelmingly Osteophytes (33% of that class is small; the six
+# rare classes are 4.1% small combined). An earlier note here cited "61.35%
+# of bboxes <32px (EDA §5.2)", which measures a shorter side rather than
+# area; both can be true, but only the area figure predicts what our own
+# evaluator will report. See configs/models/yolo11s_p2.yaml for the table.
 #
 # Architecture pattern adapted from ultralytics/cfg/models/v8/yolov8-p2.yaml,
 # ported to YOLO11 blocks (C3k2 / C2PSA).

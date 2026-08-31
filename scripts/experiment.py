@@ -27,6 +27,7 @@ from spinexr.experiments.run import (
     RunDir,
     create_run,
     git_state,
+    preprocessing_fingerprint,
     split_hashes,
     update_manifest,
     write_manifest,
@@ -35,6 +36,7 @@ from spinexr.utils import set_seed
 
 EXPERIMENTS_DIR = PROJECT_ROOT / "experiments"
 SPLITS_DIR = PROJECT_ROOT / "data" / "splits"
+INTERIM_DIR = PROJECT_ROOT / "data" / "interim"
 
 app = typer.Typer(add_completion=False)
 
@@ -85,6 +87,7 @@ def run(
         git_commit=commit,
         git_dirty=dirty,
         splits_sha256=split_hashes(SPLITS_DIR),
+        preprocessing=preprocessing_fingerprint(INTERIM_DIR),
     )
     typer.echo(f"Run: {run_dir.path}")
 
