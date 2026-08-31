@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 INTERIM_DIR = DATA_DIR / "interim"
-RUNS_DIR = PROJECT_ROOT / "runs"
+EXPERIMENTS_DIR = PROJECT_ROOT / "experiments"
 CONFIGS_DIR = PROJECT_ROOT / "configs"
 
 
@@ -59,12 +59,15 @@ JPEG_QUALITY: int = 95
 # ---------------------------------------------------------------------------
 VAL_FRACTION: float = 0.2
 
-# Project-invariant data-split seed. Hardcoded (not read from any pipeline
-# config) so that all three training pipelines — Sparse R-CNN (baseline),
-# YOLO11s+P2, RT-DETR-l — operate on the IDENTICAL train/val partition.
-# Changing this number reshuffles the split and invalidates cross-pipeline
-# comparisons; do not vary it across experiments.
+# Project-invariant data-split seed. Hardcoded (not read from any experiment
+# config) so that every model — across every framework — is trained and scored
+# on the IDENTICAL partition. Changing this number reshuffles the split and
+# invalidates every cross-model comparison already recorded; do not vary it.
 #
-# Training-time RNG (model init, augmentation, dataloader shuffle) is set
-# separately by each pipeline's own `seed:` key in configs/train_*.yaml.
+# Each run records the sha256 of its split files in its manifest, so a change
+# here is detectable after the fact rather than merely forbidden.
+#
+# Training-time RNG (model init, augmentation, dataloader shuffle) is separate:
+# it comes from `train.seed` in the experiment config chain, and varying THAT
+# is how you produce a second seed for a variance estimate.
 RANDOM_SEED: int = 42

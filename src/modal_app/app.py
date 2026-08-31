@@ -333,9 +333,14 @@ class SpineXRInference:
 # Local entrypoint — upload trained weights into the persistent Volume
 # ---------------------------------------------------------------------------
 # Runs on the local machine (not in Modal); used once after training:
-#     modal run src/modal_app/app.py --local-path runs/spinexr/weights/best.pt
+#     modal run src/modal_app/app.py::upload_weights \
+#       --local-path experiments/runs/<run_id>/weights/best.pt
+#
+# No default: the old one pointed at a fixed runs/spinexr/ path, and run
+# directories are now timestamped and unique. A stale default would silently
+# upload whatever happened to sit at that path, or nothing at all.
 @app.local_entrypoint()
-def upload_weights(local_path: str = "runs/spinexr/weights/best.pt") -> None:
+def upload_weights(local_path: str) -> None:
     import os
 
     if not os.path.exists(local_path):

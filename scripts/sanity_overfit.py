@@ -39,7 +39,7 @@ import typer
 import yaml
 from ultralytics import YOLO
 
-from spinexr.constants import CONFIGS_DIR, DATA_DIR, RUNS_DIR
+from spinexr.constants import CONFIGS_DIR, DATA_DIR, EXPERIMENTS_DIR
 
 app = typer.Typer()
 
@@ -95,7 +95,7 @@ def main(
     keep: bool = typer.Option(False, help="Keep the run dir after exit."),
 ) -> None:
     """Try to overfit a tiny batch — fail loudly if loss does not collapse."""
-    run_dir = RUNS_DIR / "sanity_overfit"
+    run_dir = EXPERIMENTS_DIR / "_sanity" / "sanity_overfit"
     if run_dir.exists():
         shutil.rmtree(run_dir)
 
@@ -118,7 +118,7 @@ def main(
             warmup_epochs=0,
             cos_lr=False,
             seed=0,
-            project=str(RUNS_DIR),
+            project=str(EXPERIMENTS_DIR / "_sanity"),
             name="sanity_overfit",
             exist_ok=True,
             amp=True,

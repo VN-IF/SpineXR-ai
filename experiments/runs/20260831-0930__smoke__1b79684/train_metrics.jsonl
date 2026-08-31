@@ -1,0 +1,4 @@
+{"epoch": 0, "val_map50": 0.0, "losses": {"box_loss": 3.756964, "cls_loss": 10.285615, "dfl_loss": 2.304458}}
+{"epoch": 1, "val_map50": 0.0, "losses": {"box_loss": 3.490101, "cls_loss": 9.682157, "dfl_loss": 1.956875}}
+{"epoch": 2, "val_map50": 0.0, "losses": {"box_loss": 3.531935, "cls_loss": 9.60141, "dfl_loss": 1.903233}}
+{"epoch": 2, "val_map50": 1e-06, "losses": {"box_loss": 3.531935, "cls_loss": 9.60141, "dfl_loss": 1.903233}}

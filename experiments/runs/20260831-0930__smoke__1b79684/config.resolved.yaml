@@ -1,0 +1,52 @@
+data:
+  root: data
+  yaml: configs/data.yaml
+  imgsz: 320
+  cache: false
+  workers: 2
+  limit_train_images: 500
+train:
+  seed: 42
+  deterministic: false
+  batch: 4
+  device: cpu
+  amp: false
+  plots: true
+  save_period: -1
+  hsv_h: 0.0
+  hsv_s: 0.0
+  hsv_v: 0.2
+  degrees: 8.0
+  translate: 0.15
+  scale: 0.4
+  shear: 0.0
+  perspective: 0.0
+  flipud: 0.0
+  fliplr: 0.5
+  erasing: 0.0
+  mosaic: 0.0
+  close_mosaic: 30
+  mixup: 0.0
+  multi_scale: false
+  epochs: 3
+  patience: 3
+  freeze: 0
+  optimizer: AdamW
+  lr0: 0.0003
+  lrf: 0.01
+  weight_decay: 0.001
+  warmup_epochs: 3
+  warmup_momentum: 0.8
+  cos_lr: true
+  nbs: 64
+  box: 7.5
+  cls: 1.0
+  dfl: 1.5
+framework: ultralytics
+model:
+  arch: configs/yolo11s-p2.yaml
+meta:
+  name: smoke
+  hypothesis: 'Not a hypothesis. Toolchain verification only.
+
+    '
