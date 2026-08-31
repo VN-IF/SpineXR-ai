@@ -167,6 +167,23 @@ class TestMetaContract:
     def test_every_experiment_has_a_name(self, cfg):
         assert cfg["meta"]["name"]
 
+    @pytest.mark.parametrize("path", EXPERIMENT_CONFIGS, ids=lambda p: p.stem)
+    def test_name_is_declared_explicitly_not_inherited_from_the_filename(self, path):
+        """`meta.name` defaults to the filename stem, and the filenames carry an
+        E-number for chronological ordering. Relying on the default would make
+        the leaderboard key `E003_foo` while its siblings are `foo` -- two
+        conventions in one table, and seeds of the same experiment grouped
+        apart. The default stays for ad-hoc configs; committed experiments
+        declare it.
+        """
+        import yaml as _yaml
+
+        raw = _yaml.safe_load(path.read_text()) or {}
+        assert (raw.get("meta") or {}).get("name"), (
+            f"{path.name}: declare meta.name explicitly. Inheriting it from the "
+            "filename would put the E-number into the leaderboard's grouping key."
+        )
+
     def test_experiment_names_are_unique(self):
         names = [
             resolve_config(p, configs_root=CONFIGS_DIR)["meta"]["name"] for p in EXPERIMENT_CONFIGS

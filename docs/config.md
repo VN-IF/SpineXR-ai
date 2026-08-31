@@ -15,7 +15,7 @@ Detailed explanation of configuration files in the SpineXR AI service.
 | `configs/models/*.yaml` | One per architecture: optimiser, loss weights, freeze | When tuning a model family |
 | `configs/experiments/*.yaml` | One per experiment: hypothesis + what it changes | Every time you try something new (usually 8-15 lines) |
 | `src/spinexr/experiments/__init__.py` | The frozen evaluation protocol (2 values) | Almost never — changing it means bumping PROTOCOL_VERSION |
-| `configs/yolo11s-p2.yaml` | YOLO11+P2 model architecture (used by the YOLO11s+P2 train config) | When changing the P2 detection head structure |
+| `configs/archs/*.yaml` | Architecture definitions in a FRAMEWORK's own schema (e.g. Ultralytics layer specs). Opaque to our validation — we pass them through | When changing a detection head's structure |
 | `.env` | Secrets + per-environment values | On each machine/environment |
 | `.env.example` | Template for `.env` (committed to git) | When adding a new env var |
 | `Makefile` | Shortcuts for commonly used commands | When adding a new workflow |
@@ -263,7 +263,7 @@ erasing: 0.0             # could wipe rare-class lesions
 **Per-pipeline differences:**
 | Knob | Baseline (Sparse R-CNN) | YOLO11s+P2 | RT-DETR-l |
 |---|---|---|---|
-| `model` | SparseRCNN-ResNet50 (mmdet) | `configs/yolo11s-p2.yaml` | `rtdetr-l.pt` |
+| `model` | SparseRCNN-ResNet50 (mmdet) | `configs/archs/yolo11s-p2.yaml` | `rtdetr-l.pt` |
 | `batch` | 4 (+grad-accum 4 → eff 16) | 8 | 4 |
 | `epochs` | 36 (3× schedule) | 120 | 100 |
 | `optimizer` | AdamW | AdamW | AdamW |

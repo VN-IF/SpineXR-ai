@@ -14,10 +14,10 @@ extends: base/default.yaml
 framework: ultralytics
 
 model:
-    arch: configs/yolo11s-p2.yaml # ← P2: custom architecture (P2/4 + P3/8 + P4/16 + P5/32)
+    arch: configs/archs/yolo11s-p2.yaml # ← P2: custom architecture (P2/4 + P3/8 + P4/16 + P5/32)
         # To load COCO pretrain weights for the backbone slice, run once:
         #   from ultralytics import YOLO
-        #   YOLO("configs/yolo11s-p2.yaml").load("yolo11s.pt")
+        #   YOLO("configs/archs/yolo11s-p2.yaml").load("yolo11s.pt")
         # then point `arch:` at the saved checkpoint. Without the load step
         # the backbone trains from scratch.
 
@@ -25,7 +25,7 @@ train:
     epochs: 120 # ← P2: tighter than 150 — YOLO11s baseline already peaked at ep5.
     patience: 25 # ← P2: down from 35 — close_mosaic=0, no need for the +5 buffer.
 
-    freeze: 10 # Freeze layers 0..9 of yolo11s-p2.yaml backbone
+    freeze: 10 # Freeze layers 0..9 of archs/yolo11s-p2.yaml backbone
         # (Conv/C3k2/SPPF/C2PSA — all backbone modules); the 4-head P2-PAN
         # trains freely.
         # Critical at batch=8 + rare-class imbalance: roughly 1 in 10 batches
