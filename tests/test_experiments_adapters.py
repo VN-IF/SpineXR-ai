@@ -152,6 +152,25 @@ class TestTrainMetricsContract:
 
         assert [json.loads(x)["epoch"] for x in log.read_text().splitlines()] == [0, 1, 2]
 
+    def test_a_repeated_epoch_replaces_rather_than_appends(self, tmp_dir):
+        """Ultralytics fires this hook again for the last epoch at final val.
+
+        The observed smoke run wrote 4 lines for 3 epochs. A duplicate epoch
+        would corrupt the best-epoch calculation the convergence rules rest
+        on, and the later call carries the completed validation numbers.
+        """
+        log = tmp_dir / "train_metrics.jsonl"
+        callback = make_metrics_callback(log)
+
+        callback(type("T", (), {"epoch": 2, "tloss": None, "metrics": {}})())
+        callback(
+            type("T", (), {"epoch": 2, "tloss": None, "metrics": {"metrics/mAP50(B)": 0.31}})()
+        )
+
+        entries = [json.loads(x) for x in log.read_text().splitlines()]
+        assert [e["epoch"] for e in entries] == [2]
+        assert entries[0]["val_map50"] == pytest.approx(0.31)
+
     def test_never_raises_when_the_trainer_misbehaves(self, tmp_dir):
         """A logging failure must never kill a multi-hour training run."""
 

@@ -27,6 +27,13 @@ def make_metrics_callback(log_path: Path):
     val_map50 here is the FRAMEWORK's own number, for convergence diagnosis
     and curves only. It must never appear in a comparison table or be quoted
     anywhere — every published figure comes from evaluate.py.
+
+    Exactly one line per epoch, enforced. Ultralytics fires this hook a second
+    time for the final epoch during its closing validation pass, which
+    produced 4 lines for a 3-epoch run. Duplicate epochs would corrupt the
+    "best epoch" the convergence rules are built on, so a repeat replaces the
+    previous line rather than appending — last write wins, because the later
+    call carries the completed validation numbers.
     """
 
     def _on_fit_epoch_end(trainer) -> None:
@@ -44,9 +51,14 @@ def make_metrics_callback(log_path: Path):
                 "val_map50": round(float(metrics.get("metrics/mAP50(B)", 0.0)), 6),
                 "losses": losses,
             }
+
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(log_path, "a") as f:
-                f.write(json.dumps(entry) + "\n")
+            lines = log_path.read_text().splitlines() if log_path.exists() else []
+            if lines and json.loads(lines[-1]).get("epoch") == entry["epoch"]:
+                lines[-1] = json.dumps(entry)
+            else:
+                lines.append(json.dumps(entry))
+            log_path.write_text("\n".join(lines) + "\n")
         except Exception:  # noqa: BLE001 - never kill a multi-hour run over a log line
             logging.warning("train_metrics write failed", exc_info=True)
 
