@@ -27,16 +27,31 @@ SCHEMA_VERSION = 1
 GLOBAL_KEYS = ("map50_95", "map50", "map75", "ap_small", "ap_medium", "ap_large", "ar100")
 
 
+def _score(value) -> float:
+    """Clamp pycocotools' -1 sentinel to 0.0.
+
+    COCOeval writes -1 for "nothing to average here" -- no ground truth in an
+    area bucket, or no match at any IoU threshold. That is a sentinel, not a
+    score, and letting it through would be actively harmful: -1 sorts BELOW
+    0, so a model that detected nothing would rank as worse than one scoring
+    zero, and any delta against a baseline would be arithmetic on a flag.
+
+    A model that found nothing scored zero. Say zero.
+    """
+    number = float(value)
+    return 0.0 if number < 0 else number
+
+
 def _summary(stats) -> dict[str, float]:
     """COCOeval.stats is a fixed 12-element vector; name the ones we report."""
     return {
-        "map50_95": float(stats[0]),
-        "map50": float(stats[1]),
-        "map75": float(stats[2]),
-        "ap_small": float(stats[3]),
-        "ap_medium": float(stats[4]),
-        "ap_large": float(stats[5]),
-        "ar100": float(stats[8]),
+        "map50_95": _score(stats[0]),
+        "map50": _score(stats[1]),
+        "map75": _score(stats[2]),
+        "ap_small": _score(stats[3]),
+        "ap_medium": _score(stats[4]),
+        "ap_large": _score(stats[5]),
+        "ar100": _score(stats[8]),
     }
 
 

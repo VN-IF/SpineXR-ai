@@ -76,6 +76,35 @@ class TestKnownAnswers:
         assert m["global"]["map50"] == pytest.approx(0.0)
 
 
+class TestSentinelsNeverEscape:
+    """pycocotools writes -1 for "nothing to average here".
+
+    Observed in the real smoke run: map50_95 came back as -1.0. That is a
+    sentinel, not a score, and -1 sorts BELOW 0 -- a model that detected
+    nothing would rank as worse than one scoring zero, and a delta against a
+    baseline would be arithmetic on a flag.
+    """
+
+    def test_no_global_metric_is_ever_negative(self, tmp_dir, gt_file):
+        """A far-off box matches at no IoU threshold, so AP@0.5:0.95 has
+        nothing to average."""
+        miss = _hit(bbox=[80.0, 80.0, 10.0, 10.0])
+
+        m = evaluate_predictions(gt_file, _preds(tmp_dir, [miss]), split="val")
+
+        negative = {k: v for k, v in m["global"].items() if v < 0}
+        assert not negative, f"pycocotools sentinels leaked into metrics: {negative}"
+
+    def test_no_per_class_metric_is_ever_negative(self, tmp_dir, gt_file):
+        miss = _hit(bbox=[80.0, 80.0, 10.0, 10.0])
+
+        m = evaluate_predictions(gt_file, _preds(tmp_dir, [miss]), split="val")
+
+        for name, row in m["per_class"].items():
+            assert row["ap50"] >= 0, name
+            assert row["ap75"] >= 0, name
+
+
 class TestSchema:
     def test_shape_is_stable_and_covers_every_class(self, tmp_dir, gt_file):
         m = evaluate_predictions(gt_file, _preds(tmp_dir, [_hit()]), split="val")
