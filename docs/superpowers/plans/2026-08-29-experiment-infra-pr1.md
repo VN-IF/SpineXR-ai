@@ -10,9 +10,9 @@
 
 **Spec:** [docs/superpowers/specs/2026-08-28-experiment-infrastructure-design.md](../specs/2026-08-28-experiment-infrastructure-design.md)
 
-## Status — 2026-08-31
+## Status — 2026-08-31 — COMPLETE
 
-**Tasks 1-12 complete and committed on `refactor/experiment-infrastructure`. Task 13 (docs) is the only one left.**
+**All 13 tasks done and committed on `refactor/experiment-infrastructure`.**
 
 Suite: `4 failed, 234 passed, 7 skipped`. The 4 are the known-red baseline described below, unchanged.
 
@@ -37,11 +37,23 @@ between `825f302` and `57cb8ac`:
 - `materialize_data_yaml` replaced the planned `limited_data_yaml`: it now rewrites train, val and
   test as absolute paths on every run, not only when truncating.
 
-**Known blocker for real training:** the local GPU is an RTX 3050 Laptop with 4096 MiB, not the
-"RTX 4060 8GB" every inherited config comment claims, and `torch 2.11.0+cu130` is newer than driver
-555.97 (CUDA 12.5), so `torch.cuda.is_available()` is False. Every `batch:` in `configs/models/`
-is calibrated for 8 GB and expected to OOM at imgsz=1024. This is why the Lightning.ai route is
-being explored — see `docs/superpowers/notes/2026-08-31-lightning-ai.md`.
+**Local GPU is unusable, and training now runs on Modal.** The card is an RTX 3050 Laptop with
+4096 MiB, not the "RTX 4060 8GB" every inherited config comment claims, and `torch 2.11.0+cu130`
+is newer than driver 555.97 (CUDA 12.5), so `torch.cuda.is_available()` is False. Every `batch:`
+in `configs/models/` is calibrated for 8 GB and expected to OOM at imgsz=1024 — on a Modal T4
+(16 GB) they fit as written.
+
+`src/modal_app/train.py` runs the same `scripts/experiment.py` command inside a container, so
+there is no separate cloud training path. See `docs/training.md` §6. Modal was chosen over
+Lightning.ai because `modal run` streams logs back to the local shell, the free tier is ~50
+T4-hours against ~22, and it was already a dependency here. Comparison notes:
+`docs/superpowers/notes/2026-08-31-lightning-ai.md`.
+
+**What PR 2 should start with, and why it changed.** `--resume` was deferred here on the grounds
+that a half-built resume is worse than none. That reasoning still holds, but its priority does
+not: cheap cloud GPU hours are largely on *interruptible* machines, and Modal caps a single
+function call at 24 h. A 10-12 h E001 run that is preempted without resume costs a large fraction
+of a month's budget. Resume is now PR 2's first item, not a later one.
 
 ---
 
