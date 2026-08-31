@@ -255,3 +255,55 @@ class TestBatchedPredictPairing:
             "pairing chunk with results must use strict=True; a silent length "
             "mismatch would attribute boxes to the wrong images"
         )
+
+
+class TestMissingMetricIsLoud:
+    """A missing mAP key must complain, not quietly record 0.0.
+
+    Reading an absent key as 0.0 produces a flat, entirely plausible curve
+    that means "not measured", and the convergence rules would then draw
+    conclusions from it. Every silent failure in this project has looked
+    exactly like a legitimate value.
+    """
+
+    def test_absent_key_logs_a_warning_naming_what_was_available(self, tmp_dir, caplog):
+        import logging as _logging
+
+        log = tmp_dir / "train_metrics.jsonl"
+
+        class _Trainer:
+            epoch = 0
+            tloss = None
+            metrics = {"metrics/precision(B)": 0.5}  # real metrics, wrong key
+
+        with caplog.at_level(_logging.WARNING):
+            make_metrics_callback(log)(_Trainer())
+
+        assert "metrics/mAP50(B)" in caplog.text
+        assert "metrics/precision(B)" in caplog.text
+
+    def test_warning_fires_once_not_every_epoch(self, tmp_dir, caplog):
+        import logging as _logging
+
+        callback = make_metrics_callback(tmp_dir / "m.jsonl")
+
+        with caplog.at_level(_logging.WARNING):
+            for epoch in range(5):
+                callback(
+                    type("T", (), {"epoch": epoch, "tloss": None, "metrics": {"other": 1.0}})()
+                )
+
+        assert caplog.text.count("absent from trainer.metrics") == 1
+
+    def test_no_warning_when_the_key_is_present(self, tmp_dir, caplog):
+        import logging as _logging
+
+        class _Trainer:
+            epoch = 0
+            tloss = None
+            metrics = {"metrics/mAP50(B)": 0.4}
+
+        with caplog.at_level(_logging.WARNING):
+            make_metrics_callback(tmp_dir / "m.jsonl")(_Trainer())
+
+        assert "absent from trainer.metrics" not in caplog.text

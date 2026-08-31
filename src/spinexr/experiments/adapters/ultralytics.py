@@ -19,6 +19,10 @@ from spinexr.experiments.coco import image_id_for
 # and kernel-launch overhead, which dominated at batch size 1.
 PREDICT_BATCH = 16
 
+# The one metric key the convergence rules depend on. Named in
+# ultralytics DetMetrics.keys for every detection model.
+MAP50_KEY = "metrics/mAP50(B)"
+
 
 def _extract_losses(trainer) -> dict[str, float]:
     """Best-effort per-loss values. Returns {} rather than raising, ever.
@@ -74,12 +78,29 @@ def make_metrics_callback(log_path: Path):
     call carries the completed validation numbers.
     """
 
+    warned = False
+
     def _on_fit_epoch_end(trainer) -> None:
+        nonlocal warned
         try:
             metrics = getattr(trainer, "metrics", {}) or {}
+            # A missing key would otherwise read as a perfectly plausible 0.0
+            # for every epoch, and the convergence rules would draw conclusions
+            # from a flat line that means "not measured". Ultralytics names this
+            # key in DetMetrics.keys for every detection model, end-to-end ones
+            # included, but a future adapter or architecture could differ, and
+            # silence is the failure mode this project keeps paying for.
+            if metrics and MAP50_KEY not in metrics and not warned:
+                warned = True
+                logging.warning(
+                    "%s absent from trainer.metrics; val_map50 will be recorded as 0.0. "
+                    "Available keys: %s",
+                    MAP50_KEY,
+                    sorted(metrics),
+                )
             entry = {
                 "epoch": int(getattr(trainer, "epoch", -1)),
-                "val_map50": round(float(metrics.get("metrics/mAP50(B)", 0.0)), 6),
+                "val_map50": round(float(metrics.get(MAP50_KEY, 0.0)), 6),
                 # Losses are collected separately and cannot fail this entry.
                 # An earlier version built them inline, so when ultralytics
                 # changed tloss to a mapping, `list(tloss)` yielded loss NAMES

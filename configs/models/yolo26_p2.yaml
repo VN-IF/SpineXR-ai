@@ -1,0 +1,59 @@
+# MODEL: YOLO26s + P2 head — the upstream answer to the same question.
+#
+# Role in the comparison:
+#   configs/archs/yolo11s-p2.yaml is OUR hand-port of a P2 head onto YOLO11.
+#   Ultralytics ships yolo26-p2 with that head built in. This experiment asks
+#   whether a newer architecture generation, at matched capacity, beats our
+#   port — 9.77M params against yolo11s-p2's 9.58M, so any difference is
+#   architecture rather than size.
+#
+# NMS-FREE. YOLO26's head is end-to-end (verified: end2end=True), so it has no
+# NMS IoU threshold at all. This is the clean case for a decision made in the
+# design spec: the evaluation protocol deliberately excludes an NMS threshold,
+# because how a model reduces its raw outputs to a final box set is a property
+# of the model, not of the measurement. Had that knob stayed in the protocol,
+# this model could not have been compared with the others at all.
+
+extends: base/default.yaml
+framework: ultralytics
+
+model:
+    arch: yolo26s-p2.yaml # Resolved by ultralytics from its own bundled configs,
+        # unlike yolo11s-p2 which we ship in configs/archs/. The 's' scale is
+        # chosen to match yolo11s-p2's capacity; scales n/s/m/l/x are available.
+        #
+        # Trains from scratch: the P2 variant's layer indices differ from stock
+        # yolo26s.pt, so COCO weights do not load without a deliberate port —
+        # the same situation as yolo11s-p2, which keeps the two comparable.
+
+train:
+    epochs: 120
+    patience: 25
+
+    freeze: 10 # Freeze layers 0..9. VERIFIED to mean the same thing here as in
+        # yolo11s-p2: both architectures have exactly 11 backbone layers, so
+        # this freezes 10 of 11 in each. Copying the number across
+        # architectures without checking is how a "shared" hyperparameter
+        # quietly stops being shared.
+        #
+        # Rationale unchanged: at batch=8 with a 49x class imbalance, roughly
+        # 1 in 10 batches contains zero positives for Vertebral collapse
+        # (202 bboxes), so BN running statistics would otherwise drift toward
+        # the negative-only distribution.
+
+    optimizer: AdamW
+    lr0: 0.0003
+    lrf: 0.01
+    weight_decay: 0.001
+    warmup_epochs: 3
+    warmup_momentum: 0.8
+    cos_lr: true
+    nbs: 64
+
+    box: 7.5
+    cls: 1.0
+    dfl: 1.5
+
+    mixup: 0.0 # Same reasoning as yolo11s-p2: blending pixel intensities turns
+        # a half-strength sub-16px lesion into a noisy positive, which costs
+        # more than it regularises for a stride-4 head.

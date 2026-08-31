@@ -1,0 +1,13 @@
+# CHALLENGER 3 — YOLO26s + P2, upstream architecture.
+
+extends: models/yolo26_p2.yaml
+
+meta:
+    name: yolo26_p2_baseline
+    baseline: yolo11s_p2_baseline
+    hypothesis: >
+        A newer architecture generation with an upstream-maintained P2 head
+        beats our hand-ported YOLO11 equivalent at matched capacity (9.77M vs
+        9.58M params). Being NMS-free, it also tests whether removing the
+        NMS stage helps or hurts on densely-annotated spine images, where
+        several Osteophytes can sit close together on adjacent vertebrae.
