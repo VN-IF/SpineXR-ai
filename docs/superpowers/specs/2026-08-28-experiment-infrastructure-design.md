@@ -47,9 +47,10 @@ Nguyên tắc 6 là bài học của vòng review thứ hai: bản đầu của 
 
 ```
 configs/
-├── classes.yaml                 # giữ nguyên
-├── data.yaml                    # giữ nguyên
-├── yolo11s-p2.yaml              # giữ nguyên (kiến trúc Ultralytics)
+├── classes.yaml                 # sự thật cấp dataset, của ta
+├── data.yaml                    # cấp dataset, schema Ultralytics (giữ ở root: path: ../data)
+├── archs/                       # schema của FRAMEWORK, ta truyền thẳng, không validate
+│   └── yolo11s-p2.yaml          #   (config .py của mmdet sẽ vào đây ở PR 3)
 ├── base/
 │   └── default.yaml             # augmentation dùng chung + split/imgsz/cache/workers
 ├── models/
@@ -142,16 +143,25 @@ toàn thì thêm `-2`.
   "git_commit": "c437e5f",
   "git_dirty": false,
   "splits_sha256": { "train": "...", "val": "...", "test": "..." },
+  "preprocessing": { "content_sha256": "...", "n_images": 10466,
+                     "params": { "clahe_clip_limit": 2.0, "channels": 1, "target_size": 1024 } },
   "n_images": { "train": 6720, "val": 1669, "test": 2077 },
   "test_eval_count": 0,
-  "env": { "python": "3.11.9", "torch": "2.3.1", "cuda": "12.1",
-           "ultralytics": "8.2.0", "gpu": "NVIDIA GeForce RTX 4060 8GB" },
+  "env": { "python": "3.11.15", "torch": "2.13.0", "cuda": "13.0",
+           "ultralytics": "8.4.38", "gpu": "Tesla T4" },
   "started_at": "...", "finished_at": "...", "duration_s": 18432,
   "wandb_run_id": "abc123"
 }
 ```
 
-15 trường, không phải 25. Đã bỏ: `metrics_summary` (bản sao có thể trôi lệch khỏi `eval/*.json` —
+`preprocessing` được thêm sau khi phát hiện `splits_sha256` chỉ băm **danh sách đường dẫn**, nên
+mù trước mọi thay đổi tiền xử lý — xem mục 8, luật C1.
+
+Ví dụ `env` ở trên là số đo thật từ một run Modal T4. Bản trước ghi "RTX 4060 8GB", chép lại từ
+comment của config cũ mà không kiểm chứng; máy local thực tế là RTX 3050 Laptop 4 GB, và đó chính
+là lý do training chuyển sang Modal.
+
+16 trường, không phải 25. Đã bỏ: `metrics_summary` (bản sao có thể trôi lệch khỏi `eval/*.json` —
 đúng loại bug spec này sinh ra để chặn; ≤60 run thì đọc thẳng file gốc mất vài mili-giây),
 `coco_gt_sha256` (dẫn xuất tất định từ `splits_sha256` — hai hash cho một sự việc),
 `detection_postprocess` (không ai đọc; thông tin đã nằm trong `config.resolved.yaml` cùng thư mục),
