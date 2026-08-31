@@ -113,3 +113,36 @@ class TestSplitHashes:
         hashes = split_hashes(splits)
 
         assert set(hashes) == {"train"}
+
+
+class TestGitStateOverride:
+    """Remote execution has no .git, and provenance is the manifest's job.
+
+    A Modal container receives the repo as shipped files. Without an override
+    every cloud run recorded git_commit="unknown" and a run id ending
+    "unknown-dirty" -- observed on the first real T4 run.
+    """
+
+    def test_env_override_wins(self, monkeypatch, tmp_dir):
+        from spinexr.experiments.run import git_state
+
+        monkeypatch.setenv("SPINEXR_GIT_COMMIT", "abc1234")
+        monkeypatch.setenv("SPINEXR_GIT_DIRTY", "0")
+
+        assert git_state(tmp_dir) == ("abc1234", False)
+
+    def test_env_override_carries_the_dirty_flag(self, monkeypatch, tmp_dir):
+        from spinexr.experiments.run import git_state
+
+        monkeypatch.setenv("SPINEXR_GIT_COMMIT", "abc1234")
+        monkeypatch.setenv("SPINEXR_GIT_DIRTY", "1")
+
+        assert git_state(tmp_dir) == ("abc1234", True)
+
+    def test_no_override_falls_back_to_asking_git(self, monkeypatch, tmp_dir):
+        from spinexr.experiments.run import git_state
+
+        monkeypatch.delenv("SPINEXR_GIT_COMMIT", raising=False)
+
+        commit, _ = git_state(tmp_dir)
+        assert commit == "unknown"  # tmp_dir is not a repo

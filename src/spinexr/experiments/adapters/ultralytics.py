@@ -15,6 +15,39 @@ from spinexr.experiments.adapters import register
 from spinexr.experiments.coco import image_id_for
 
 
+def _extract_losses(trainer) -> dict[str, float]:
+    """Best-effort per-loss values. Returns {} rather than raising, ever.
+
+    `trainer.tloss` has changed shape across ultralytics versions: a tensor
+    parallel to `loss_names` in 8.4.38, a mapping in 8.4.136. Iterating a
+    mapping yields its keys, so the older code turned loss NAMES into the
+    values it then tried to float().
+
+    Nothing downstream reads these names, which is exactly why this is allowed
+    to give up quietly — but only after `epoch` and `val_map50`, which several
+    rules do read, are already safe.
+    """
+    try:
+        tloss = getattr(trainer, "tloss", None)
+        if tloss is None:
+            return {}
+        if isinstance(tloss, dict):
+            return {str(k): round(float(v), 6) for k, v in tloss.items()}
+
+        values = tloss.tolist() if hasattr(tloss, "tolist") else list(tloss)
+        if not isinstance(values, list):  # 0-dim tensor -> a bare float
+            values = [values]
+        names = list(getattr(trainer, "loss_names", []))
+        return {
+            str(n): round(float(v), 6)
+            for n, v in zip(names, values, strict=False)
+            if isinstance(v, int | float)
+        }
+    except Exception:  # noqa: BLE001 - losses are optional; never fail the entry
+        logging.debug("loss extraction failed", exc_info=True)
+        return {}
+
+
 def make_metrics_callback(log_path: Path):
     """Return an on_fit_epoch_end callback writing one JSON line per epoch.
 
@@ -38,18 +71,17 @@ def make_metrics_callback(log_path: Path):
 
     def _on_fit_epoch_end(trainer) -> None:
         try:
-            losses: dict[str, float] = {}
-            tloss = getattr(trainer, "tloss", None)
-            if tloss is not None:
-                values = tloss.tolist() if hasattr(tloss, "tolist") else list(tloss)
-                names = list(getattr(trainer, "loss_names", []))
-                losses = {n: round(float(v), 6) for n, v in zip(names, values, strict=False)}
-
             metrics = getattr(trainer, "metrics", {}) or {}
             entry = {
                 "epoch": int(getattr(trainer, "epoch", -1)),
                 "val_map50": round(float(metrics.get("metrics/mAP50(B)", 0.0)), 6),
-                "losses": losses,
+                # Losses are collected separately and cannot fail this entry.
+                # An earlier version built them inline, so when ultralytics
+                # changed tloss to a mapping, `list(tloss)` yielded loss NAMES
+                # and float('box_loss') raised -- taking the two mandatory
+                # fields down with it and leaving no metrics file at all.
+                # An optional field must never be able to destroy a required one.
+                "losses": _extract_losses(trainer),
             }
 
             log_path.parent.mkdir(parents=True, exist_ok=True)

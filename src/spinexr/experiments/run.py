@@ -19,6 +19,7 @@ stale `running` manifest as presumed dead.
 import hashlib
 import importlib.metadata
 import json
+import os
 import platform
 import subprocess
 from dataclasses import dataclass
@@ -70,7 +71,17 @@ class RunDir:
 
 
 def git_state(repo: Path) -> tuple[str, bool]:
-    """Return (short commit sha, dirty flag). ('unknown', True) outside a repo."""
+    """Return (short commit sha, dirty flag). ('unknown', True) outside a repo.
+
+    `SPINEXR_GIT_COMMIT` / `SPINEXR_GIT_DIRTY` override the lookup. That is for
+    remote execution: a Modal container receives the repo as shipped files with
+    no `.git`, so asking git there returns "unknown" and every cloud run
+    records no provenance at all — which is the one thing the manifest exists
+    to carry. The launcher knows the commit it shipped and passes it in.
+    """
+    env_commit = os.environ.get("SPINEXR_GIT_COMMIT")
+    if env_commit:
+        return env_commit, os.environ.get("SPINEXR_GIT_DIRTY", "0") == "1"
 
     def _git(*args: str) -> str | None:
         try:

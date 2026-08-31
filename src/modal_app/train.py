@@ -49,7 +49,7 @@ train_image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("libgl1", "libglib2.0-0", "git")
     .pip_install(
-        "ultralytics>=8.1.0,<9.0",
+        "ultralytics==8.4.38",  # pinned: see the note below
         "pycocotools>=2.0.7",
         "matplotlib>=3.7.0",
         "opencv-python-headless>=4.8.0",
@@ -104,14 +104,25 @@ TRAIN_TIMEOUT_S = 24 * 60 * 60
     volumes={DATA_MOUNT: dataset_volume, EXPERIMENTS_MOUNT: experiments_volume},
     timeout=TRAIN_TIMEOUT_S,
 )
-def run_experiment(config_rel: str, seed: int | None = None) -> str:
+def run_experiment(
+    config_rel: str, seed: int | None = None, git: tuple[str, bool] | None = None
+) -> str:
     """Run one experiment inside the container and return its run id.
 
     Deliberately shells out to the same CLI a developer runs locally. Calling
     the library functions directly would be marginally tidier and would create
     a second code path that could drift from the one everybody tests.
     """
+    import os
+
     import torch
+
+    # The container has no .git, so provenance has to be handed in or every
+    # cloud run records git_commit="unknown" -- losing the one thing the
+    # manifest exists to carry.
+    if git is not None:
+        os.environ["SPINEXR_GIT_COMMIT"], dirty = git[0], git[1]
+        os.environ["SPINEXR_GIT_DIRTY"] = "1" if dirty else "0"
 
     print(f"CUDA available: {torch.cuda.is_available()}", flush=True)
     if torch.cuda.is_available():
@@ -214,6 +225,17 @@ def upload_dataset(data_dir: str = "data") -> None:
     print("Done. Volume 'spinexr-dataset' now holds interim/ and splits/.")
 
 
+def _local_git() -> tuple[str, bool]:
+    """Read git state on the laptop, to be stamped into the container's manifest."""
+    import subprocess as sp
+
+    def _run(*args):
+        return sp.run(["git", *args], capture_output=True, text=True, check=False).stdout.strip()
+
+    commit = _run("rev-parse", "--short=7", "HEAD") or "unknown"
+    return commit, bool(_run("status", "--porcelain"))
+
+
 @app.local_entrypoint()
 def check(config: str = "configs/experiments/E000_smoke.yaml") -> None:
     """CPU-only wiring check. Run this before upload_dataset or train."""
@@ -223,7 +245,7 @@ def check(config: str = "configs/experiments/E000_smoke.yaml") -> None:
 @app.local_entrypoint()
 def train(config: str, seed: int = -1) -> None:
     """Train one experiment on a T4. Logs stream back to this terminal."""
-    run_id = run_experiment.remote(config, None if seed < 0 else seed)
+    run_id = run_experiment.remote(config, None if seed < 0 else seed, _local_git())
     print(f"\nrun_id: {run_id}")
     print(f"Next:  modal run src/modal_app/train.py::evaluate --run-id {run_id}")
 

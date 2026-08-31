@@ -171,6 +171,46 @@ class TestTrainMetricsContract:
         assert [e["epoch"] for e in entries] == [2]
         assert entries[0]["val_map50"] == pytest.approx(0.31)
 
+    def test_tloss_as_a_mapping_still_records_losses(self, tmp_dir):
+        """ultralytics 8.4.136 gives tloss as a mapping, 8.4.38 as a tensor.
+
+        Iterating a mapping yields its KEYS, so the first implementation tried
+        float('box_loss') on the newer version.
+        """
+        log = tmp_dir / "train_metrics.jsonl"
+
+        class _Trainer:
+            epoch = 1
+            loss_names = ["box_loss", "cls_loss"]
+            tloss = {"box_loss": 1.25, "cls_loss": 0.5}
+            metrics = {"metrics/mAP50(B)": 0.2}
+
+        make_metrics_callback(log)(_Trainer())
+
+        entry = json.loads(log.read_text().splitlines()[0])
+        assert entry["losses"] == {"box_loss": 1.25, "cls_loss": 0.5}
+
+    def test_broken_losses_do_not_lose_the_mandatory_fields(self, tmp_dir):
+        """The regression that produced no metrics file at all on a T4 run.
+
+        losses is optional; epoch and val_map50 are what the convergence rules
+        read. An optional field must never be able to destroy a required one.
+        """
+        log = tmp_dir / "train_metrics.jsonl"
+
+        class _Trainer:
+            epoch = 7
+            loss_names = ["box_loss"]
+            tloss = ["box_loss"]  # nonsense: strings where numbers belong
+            metrics = {"metrics/mAP50(B)": 0.33}
+
+        make_metrics_callback(log)(_Trainer())
+
+        entry = json.loads(log.read_text().splitlines()[0])
+        assert entry["epoch"] == 7
+        assert entry["val_map50"] == pytest.approx(0.33)
+        assert entry["losses"] == {}
+
     def test_never_raises_when_the_trainer_misbehaves(self, tmp_dir):
         """A logging failure must never kill a multi-hour training run."""
 
