@@ -9,9 +9,13 @@
 # not skill.
 #
 # Deliberately runnable on CPU. A wiring check that needs a working GPU is a
-# worse wiring check: it stops being available exactly when the environment
-# is what you are trying to debug. Override device on the command line if you
-# want it on GPU.
+# worse wiring check: it stops being available exactly when the environment is
+# what you are trying to debug.
+#
+# `device` is left unset rather than pinned to cpu, so ultralytics auto-selects:
+# CPU on the laptop, the T4 on Modal, from one config. Pinning it would have
+# meant either renting a GPU and not using it, or maintaining a second config
+# that differs from the one being verified.
 
 extends: models/yolo11s_p2.yaml
 
@@ -30,7 +34,6 @@ train:
     epochs: 3
     patience: 3
     save_period: -1
-    device: cpu
     amp: false # AMP is a no-op on CPU and ultralytics warns about it.
     batch: 4
     freeze: 0 # The P2 backbone freeze is a training decision; the smoke should
