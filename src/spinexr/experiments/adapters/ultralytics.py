@@ -14,6 +14,11 @@ from spinexr.experiments import PROTOCOL
 from spinexr.experiments.adapters import register
 from spinexr.experiments.coco import image_id_for
 
+# Images per predict() call. 16 keeps the pairing loop simple and fits a T4
+# at imgsz=1024 alongside the model; the win is in amortising per-call Python
+# and kernel-launch overhead, which dominated at batch size 1.
+PREDICT_BATCH = 16
+
 
 def _extract_losses(trainer) -> dict[str, float]:
     """Best-effort per-loss values. Returns {} rather than raising, ever.
@@ -203,24 +208,31 @@ class UltralyticsAdapter:
         model = _model_class(cfg["model"]["arch"])(str(run.weights_dir / "best.pt"))
         detections: list[dict] = []
 
-        for image_rel in image_rels:
-            result = model.predict(
-                str(data_root / image_rel),
+        # Batched. One call per image spent more time on Python and kernel
+        # launch overhead than on inference: scoring the 1669-image val split
+        # took over ten minutes of rented GPU, on a budget measured in tens of
+        # hours. Ultralytics batches a list internally; results come back in
+        # input order, which is what lets each one be paired with its own path.
+        for start in range(0, len(image_rels), PREDICT_BATCH):
+            chunk = image_rels[start : start + PREDICT_BATCH]
+            results = model.predict(
+                [str(data_root / rel) for rel in chunk],
                 conf=PROTOCOL["score_threshold"],
                 max_det=int(PROTOCOL["max_det"]),
                 verbose=False,
-            )[0]
-            img_id = image_id_for(image_rel)
-            for box in result.boxes:
-                x1, y1, x2, y2 = (float(v) for v in box.xyxy[0].tolist())
-                detections.append(
-                    {
-                        "image_id": img_id,
-                        "category_id": int(box.cls[0].item()),
-                        "bbox": [x1, y1, x2 - x1, y2 - y1],
-                        "score": float(box.conf[0].item()),
-                    }
-                )
+            )
+            for image_rel, result in zip(chunk, results, strict=True):
+                img_id = image_id_for(image_rel)
+                for box in result.boxes:
+                    x1, y1, x2, y2 = (float(v) for v in box.xyxy[0].tolist())
+                    detections.append(
+                        {
+                            "image_id": img_id,
+                            "category_id": int(box.cls[0].item()),
+                            "bbox": [x1, y1, x2 - x1, y2 - y1],
+                            "score": float(box.conf[0].item()),
+                        }
+                    )
 
         out = run.eval_dir / f"{split}_predictions.json"
         out.parent.mkdir(parents=True, exist_ok=True)

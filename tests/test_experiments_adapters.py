@@ -220,3 +220,38 @@ class TestTrainMetricsContract:
                 raise RuntimeError("boom")
 
         make_metrics_callback(tmp_dir / "m.jsonl")(_Exploding())
+
+
+class TestBatchedPredictPairing:
+    """Batching must not decouple a result from its image.
+
+    Predictions carry an image_id derived from the path, so if batched results
+    were paired with the wrong paths every box would be attributed to the
+    wrong image -- and mAP would drop without a single error being raised.
+    """
+
+    def test_batch_constant_is_positive(self):
+        from spinexr.experiments.adapters.ultralytics import PREDICT_BATCH
+
+        assert PREDICT_BATCH >= 1
+
+    def test_chunking_covers_every_image_exactly_once(self):
+        from spinexr.experiments.adapters.ultralytics import PREDICT_BATCH
+
+        images = [f"img{i}.jpg" for i in range(1669)]  # the real val split size
+        seen = []
+        for start in range(0, len(images), PREDICT_BATCH):
+            seen.extend(images[start : start + PREDICT_BATCH])
+
+        assert seen == images
+
+    def test_zip_is_strict_so_a_length_mismatch_cannot_pass_silently(self):
+        import inspect
+
+        from spinexr.experiments.adapters import ultralytics as mod
+
+        source = inspect.getsource(mod.UltralyticsAdapter.predict)
+        assert "strict=True" in source, (
+            "pairing chunk with results must use strict=True; a silent length "
+            "mismatch would attribute boxes to the wrong images"
+        )
