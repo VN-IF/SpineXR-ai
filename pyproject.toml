@@ -27,9 +27,6 @@ deploy = [
     "boto3>=1.34.0",
     "httpx>=0.26.0",
 ]
-training = [
-    "wandb>=0.16.0",
-]
 # Extra adapters. Kept optional so a missing install never breaks
 # `import spinexr`; each adapter imports its framework lazily.
 mmdet = [

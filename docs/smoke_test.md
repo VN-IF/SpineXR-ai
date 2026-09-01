@@ -93,15 +93,12 @@ Không có 2 × 30h? Rút gọn: `epochs: 30 fraction: 0.2` đo cận trên (ng�
 
 ## Cái KHÔNG có trong test suite
 
-- **W&B resume continuity** — cần wandb login + network. Cách verify thủ công:
-
-  ```bash
-  make exp CONFIG=configs/experiments/E001_yolo11s_p2_baseline.yaml   # Ctrl+C giữa chừng
-  # --resume CHƯA có (thoát mã 2 thay vì làm nửa vời). Đây là hạng mục
-  # đầu tiên của PR 2 — bắt buộc trước khi chạy trên GPU interruptible.
-  ```
-
-  Trên W&B UI → project `spinexr` → **chỉ 1 run duy nhất**, loss curves liền mạch.
+- **Resume** — `python scripts/experiment.py run --resume <run_id>`.
+  Nó **từ chối** khi không có `last.pt`, và khi commit đã đổi (trừ khi
+  truyền `--allow-commit-change`). Một resume âm thầm train lại từ đầu
+  tốn đúng số giờ GPU và để lại trọng số mà manifest mô tả sai.
+  Không còn W&B trong dự án: đường hội tụ nằm ở `plots/convergence.png`,
+  vẽ từ `train_metrics.jsonl`.
 
 - **Path resolution debug khi test skip** — nếu `TestDatasetResolution` skip với "Dataset not materialised":
 

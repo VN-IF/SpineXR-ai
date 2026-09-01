@@ -40,7 +40,6 @@ dependencies = [
 
 [project.optional-dependencies]
 deploy = [...]   # Modal, boto3, httpx — only when deploying to cloud
-training = [...] # W&B — only when training
 dev = [...]      # pytest, ruff, jupyter — only during development
 ```
 
@@ -51,7 +50,6 @@ pip install -e .                    # core deps only
 pip install -e ".[dev]"             # core + dev tools
 pip install -e ".[deploy]"          # core + Modal deployment stack
 pip install -e ".[dev,deploy]"      # full local dev setup
-pip install -e ".[training]"        # core + W&B logging
 ```
 
 `-e` (editable install) — code changes take effect immediately, no reinstall needed.
@@ -116,7 +114,6 @@ The more files, the more inconsistencies. With `pyproject.toml`, groups **compos
 ```bash
 pip install -e ".[dev]"             # train + dev tools
 pip install -e ".[deploy]"          # Modal deployment
-pip install -e ".[training]"        # W&B logging
 pip install -e ".[dev,deploy]"      # train + deploy + dev tools (CI)
 pip install -e ".[dev,deploy,training]" # full stack
 ```

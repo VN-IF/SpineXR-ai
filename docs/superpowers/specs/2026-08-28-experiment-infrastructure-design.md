@@ -1,7 +1,7 @@
 # Hạ tầng thí nghiệm đa mô hình — Design
 
 **Ngày:** 2026-08-28
-**Trạng thái:** Đã qua hai vòng review (đúng/sai, và thừa/thiếu), chờ implementation plan
+**Trạng thái:** PR 1 và PR 2 đã hiện thực xong. Xem nhật ký sửa đổi ở cuối cho những chỗ spec sai và đã được thực tế sửa lại.
 **Phạm vi:** `configs/`, `experiments/` (mới), `src/spinexr/experiments/` (mới), `scripts/`, `Makefile`, `docs/`, và một thay đổi có chủ đích trong `src/spinexr/data/splitter.py` (mục 3.6)
 **Không đụng tới:** `src/modal_app/` (trừ một đường dẫn mặc định)
 
@@ -83,7 +83,7 @@ experiments/
         │   ├── val_metrics.json     git
         │   ├── test_metrics.json    git
         │   └── val_predictions.json  — bị ignore, nặng
-        ├── plots/                   git — đúng 2 file, xem mục 7
+        ├── plots/                   git — đúng 3 file, xem mục 7
         ├── qualitative/              — bị ignore, chứa pixel bệnh nhân
         ├── weights/                  — bị ignore
         └── framework/                — bị ignore, output thô của ultralytics/mmdet
@@ -150,7 +150,6 @@ toàn thì thêm `-2`.
   "env": { "python": "3.11.15", "torch": "2.13.0", "cuda": "13.0",
            "ultralytics": "8.4.38", "gpu": "Tesla T4" },
   "started_at": "...", "finished_at": "...", "duration_s": 18432,
-  "wandb_run_id": "abc123"
 }
 ```
 
@@ -411,10 +410,17 @@ Sáu mục:
    đơn thì file đó **chính là diff** so với cha; không cần bộ so sánh config đã resolve
 3. **Provenance** — commit, dirty, hash split, GPU, phiên bản thư viện
 4. **Kết quả** — bảng global và per-class, cột Δ so với thí nghiệm ở `meta.baseline`
-5. **Plots** — đúng hai file: confusion matrix và AP per-class. Đường loss và đường val mAP đi lên
-   W&B, vốn đã có trong stack và đã có run id liền mạch. Cắt luôn yêu cầu "ép metadata matplotlib tất
-   định" — yêu cầu đó chỉ tồn tại *vì* đã quyết commit ảnh nhị phân, và debug tính tất định của
-   matplotlib trên Windows là việc tốn công ít thu hoạch
+5. **Plots** — ba file: confusion matrix, AP per-class, và đường hội tụ.
+
+   Bản trước ghi hai file, với lý do "đường loss đi lên W&B". **W&B không tồn tại trong dự án
+   này** — PR 1 xoá `src/spinexr/training/` và mang theo import `wandb` duy nhất. Thêm nó lại
+   nghĩa là thêm một dịch vụ ngoài và một tài khoản bắt buộc cho nhóm năm sinh viên làm trên dữ
+   liệu có giấy phép hạn chế; bỏ nó thì mất đường hội tụ. Chọn bỏ, và vẽ đường đó từ
+   `train_metrics.jsonl` vốn đã chứa sẵn số.
+
+   Kèm theo, yêu cầu "ép metadata matplotlib tất định" **quay lại** — nó bị cắt vì cho rằng
+   không commit ảnh nữa. Giờ có commit ảnh, nên nó cần thiết, và có test khẳng định hai lần vẽ
+   cùng dữ liệu ra byte y hệt.
 6. **Phản biện tự động** — mục 8
 
 Ghi chú của người nằm ở `NOTES.md` riêng (mục 3.2). `report` ghi đè REPORT.md không cần suy nghĩ.
@@ -424,10 +430,8 @@ Ghi chú của người nằm ở `NOTES.md` riêng (mục 3.2). `report` ghi đ
 qua thay vì ném lỗi. Mục 3 (provenance) và thông điệp lỗi mới là thứ đáng đọc trong trường hợp đó —
 và cũng là lý do run `failed` vẫn đáng sinh report.
 
-Đường loss và val mAP đi lên W&B, nhưng `wandb` nằm trong extras `[training]` chứ không phải core, và
-code hiện tại bọc nó trong try/except. Khi thiếu W&B thì **`train_metrics.jsonl` vẫn là bản ghi bền
-vững** — chỉ mất phần nhìn, không mất dữ liệu, và C3/C4 vẫn chạy vì chúng đọc file JSONL chứ không
-đọc W&B.
+`train_metrics.jsonl` là bản ghi hội tụ duy nhất và bền vững. Không có W&B để mất, và C3/C4 đọc
+thẳng file đó.
 
 ## 8. Phản biện tự động — sáu luật
 
@@ -523,13 +527,14 @@ Bản đầu có tám lệnh con. Cắt `compare` (in ra bảng mà leaderboard 
 `list` (lọc thư mục có tên đã chứa sẵn tên thí nghiệm — `ls experiments/runs/` cộng với mắt là đủ).
 `eval` và `report` **phải** tách khỏi `run` để sinh lại không cần train lại; đó là nhu cầu thật.
 
-`--resume <run_id>` ghi tiếp vào run dir cũ và nối lại **cùng một W&B run** — mang nguyên logic giữ
-`wandb_id` trong `src/spinexr/training/train.py` sang, đừng viết lại: đoạn đó đã xử lý đúng cái bẫy
-`resume="allow"` không kèm id. **Resume ở commit khác thì từ chối**, trừ khi có cờ tường minh; run_id
+`--resume <run_id>` ghi tiếp vào run dir cũ. Bản trước yêu cầu "nối lại cùng một W&B run, mang
+nguyên logic giữ `wandb_id`" — **không có logic đó để mang**: nó bị xoá cùng
+`src/spinexr/training/` ở PR 1. Resume rút gọn về đúng bản chất: trỏ ultralytics vào `last.pt`, và
+không truyền thêm kwargs nào (ultralytics khôi phục toàn bộ tham số từ checkpoint; truyền lại sẽ âm
+thầm ghi đè lịch trình mà nửa đầu run đã train). **Resume ở commit khác thì từ chối**, trừ khi có cờ tường minh; run_id
 khai một sha, mà các epoch sau lại do code khác sinh ra, là một lỗ hổng tái lập trong chính tài liệu
 lấy tái lập làm mục đích.
 
-`run.py` sở hữu vòng đời W&B (`init` / `finish` / ghi `wandb_run_id`); adapter chỉ log vào run đang mở.
 
 Makefile: thêm `make exp CONFIG=...` và `make leaderboard`; giữ `sanity`, `preflight`, `lint`, `test`,
 nhóm data và deploy; xoá `train`, `train-list`, `train-baseline`, `train-yolo11s-p2`, `train-rt-detr`,
@@ -555,7 +560,7 @@ việc tuỳ nghi — lập luận đó không tái dựng lại được.
 src/spinexr/experiments/
 ├── __init__.py     # PROTOCOL_VERSION + PROTOCOL (mục 4.4)
 ├── config.py       # chuỗi extends, deep-merge, G1
-├── run.py          # RunDir, run_id, manifest, vòng đời W&B
+├── run.py          # RunDir, run_id, manifest, resume guards
 ├── coco.py         # YOLO → COCO GT, cache theo hash split
 ├── evaluate.py     # pycocotools + confusion matrix + FN buckets + P/R
 ├── report.py       # REPORT.md bằng f-string + sáu luật phản biện
@@ -590,7 +595,7 @@ Không có run nào tồn tại trên đĩa, nên không phải migrate dữ li�
 | Module | Test then chốt |
 |---|---|
 | `config.py` | Chuỗi `extends` nhiều tầng; thứ tự ưu tiên khi merge; khoá lạ báo lỗi; phát hiện vòng lặp |
-| `run.py` | Định dạng run_id kể cả hậu tố `-dirty`; không bao giờ ghi đè; resume ghi tiếp đúng run dir, nối lại đúng W&B run, và **từ chối khi commit đã đổi** |
+| `run.py` | Định dạng run_id kể cả hậu tố `-dirty`; không bao giờ ghi đè; resume ghi tiếp đúng run dir và **từ chối khi thiếu checkpoint hoặc khi commit đã đổi** |
 | `coco.py` | Ánh xạ tên lớp ↔ `category_id` (quy ước (b)); `image_id` ổn định khi thứ tự dòng đổi (quy ước (c)); cache không bị đọc nhầm khi split đổi |
 | Toạ độ | Round-trip một box đã biết qua letterbox, trên **ảnh không vuông** (quy ước (a)) |
 | `evaluate.py` | GT/pred tổng hợp có đáp án biết trước: pred hoàn hảo → 1.0, không pred → 0.0, IoU biên 0.5 |
@@ -680,3 +685,17 @@ hơn về thiết kế — mục tiêu là không để oversampling bật ngầ
 không phải cấm nó.
 
 Kết quả: 10 module → 7, 9 luật → 6, 8 lệnh CLI → 4, 5 PR → 3, và bỏ được một dependency lõi.
+
+**Vòng 5 — thực thi PR 2.** Bỏ hẳn W&B thay vì hiện thực nó: spec nói `run.py` sở hữu vòng đời W&B
+và `--resume` phải port logic nối run id, nhưng **cả hai đều không tồn tại** — PR 1 đã xoá import
+`wandb` duy nhất cùng `src/spinexr/training/`. Thêm lại nghĩa là thêm một dịch vụ ngoài cho nhóm năm
+sinh viên làm trên dữ liệu hạn chế; bỏ đi thì mất đường hội tụ, nên đường đó thành plot thứ ba vẽ từ
+`train_metrics.jsonl`. Extras `[training]` bị gỡ khỏi `pyproject.toml`.
+
+Hai lỗi phát hiện khi chạy trên dữ liệu thật, cả hai đều vô hình với unit test:
+
+- **C5 không bao giờ kích hoạt được.** Nó đọc `meta.baseline` từ manifest, mà CLI chưa từng ghi
+  trường đó. Test canh chỉ khẳng định tên luật có trong một tuple — xanh, trên một luật đã chết.
+- **Độ lệch đếm theo *run* thay vì theo *seed***. Ba run smoke cùng seed 42 được báo là "2 seeds";
+  hai lần chạy cùng seed chỉ khác nhau bởi tính bất định nên độ lệch ≈ 0, và độ lệch gần 0 chính là
+  thứ cho một Δ vô nghĩa vượt qua kiểm tra ý nghĩa. Sai theo hướng nguy hiểm.

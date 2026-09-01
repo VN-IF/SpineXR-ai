@@ -71,7 +71,7 @@ train_image = (
         "typer>=0.9.0",
         "tqdm>=4.65.0",
     )
-    .env({"PYTHONPATH": "/workspace/src", "WANDB_MODE": "disabled"})
+    .env({"PYTHONPATH": "/workspace/src"})
     # add_local_* must come LAST: Modal refuses any build step after them, so
     # that local edits attach at container start instead of rebuilding the
     # image. Ship the repo into /workspace -- PROJECT_ROOT is
@@ -105,8 +105,10 @@ EXPERIMENTS_MOUNT = "/workspace/experiments"
 app = modal.App("spinexr-train")
 
 # 24 h is Modal's per-call ceiling. A 120-epoch E001 is estimated at 10-12 h,
-# so it fits in one call; anything longer needs checkpoint-and-retry, which is
-# what `--resume` is for (not yet implemented -- see the PR 1 plan).
+# so it fits in one call. Anything longer, or anything preempted, continues
+# with `experiment.py run --resume <run_id>`, which reads last.pt from the
+# experiments Volume -- which is why run directories live there rather than
+# inside the image.
 TRAIN_TIMEOUT_S = 24 * 60 * 60
 
 
