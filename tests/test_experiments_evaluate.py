@@ -291,3 +291,48 @@ class TestPerClassPrecisionRecall:
         m = evaluate_predictions(rich_gt, _preds(tmp_dir, [hit, ghost]), split="val")
 
         assert m["per_class"]["Osteophytes"]["precision"] == pytest.approx(0.5)
+
+
+class TestHeadlineMetricsSurviveTheProtocolMaxDet:
+    """Our protocol sets max_det=300, and that silently zeroed mAP@0.5:0.95.
+
+    pycocotools computes stats[0] as _summarize(1), whose maxDets argument
+    defaults to 100 and is then looked up in params.maxDets. With [1, 10, 300]
+    the lookup finds nothing and returns the -1 sentinel. Every other stat
+    passes maxDets explicitly, so only the one headline number broke -- and the
+    sentinel clamp turned it into a plausible 0.0000 sitting next to a healthy
+    map50.
+
+    Observed on a real 10-epoch run: map50=0.165, map75=0.038, map50_95=0.0.
+    """
+
+    def test_map50_95_is_positive_whenever_map50_is(self, tmp_dir, gt_file):
+        m = evaluate_predictions(gt_file, _preds(tmp_dir, [_hit()]), split="val")
+
+        assert m["global"]["map50"] > 0
+        assert m["global"]["map50_95"] > 0, (
+            "mAP@0.5:0.95 is zero while mAP@0.5 is not — the maxDets lookup "
+            "in pycocotools' stats vector has been reintroduced"
+        )
+
+    def test_map50_95_lies_between_map75_and_map50(self, tmp_dir, gt_file):
+        """It averages ten IoU thresholds spanning both, so it must.
+
+        Tolerance on both sides: a perfect prediction drives all three to 1.0,
+        where their order is decided by floating-point noise rather than by
+        anything meaningful.
+        """
+        m = evaluate_predictions(gt_file, _preds(tmp_dir, [_hit()]), split="val")
+        g = m["global"]
+        eps = 1e-9
+
+        assert g["map75"] <= g["map50_95"] + eps
+        assert g["map50_95"] <= g["map50"] + eps
+
+    def test_metrics_do_not_depend_on_the_stats_vector(self):
+        """Guards the fix itself: reading stats would reintroduce the trap."""
+        import inspect
+
+        from spinexr.experiments import evaluate as mod
+
+        assert "coco_eval.stats" not in inspect.getsource(mod._summary)

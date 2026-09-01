@@ -47,16 +47,46 @@ def _score(value) -> float:
     return 0.0 if number < 0 else number
 
 
-def _summary(stats) -> dict[str, float]:
-    """COCOeval.stats is a fixed 12-element vector; name the ones we report."""
+def _mean_over_valid(block) -> float:
+    """Mean of a precision/recall slice, ignoring pycocotools' -1 sentinels."""
+    valid = block[block > -1]
+    return float(valid.mean()) if valid.size else 0.0
+
+
+def _summary(coco_eval) -> dict[str, float]:
+    """Report metrics from the precision array, NOT from COCOeval.stats.
+
+    stats[0] -- mAP@0.5:0.95, a headline number -- is computed inside
+    pycocotools as `_summarize(1)`, whose maxDets argument DEFAULTS to 100 and
+    is then looked up in params.maxDets. Our protocol sets max_det=300, so
+    params.maxDets is [1, 10, 300], 100 is not in it, the lookup returns an
+    empty index, and stats[0] comes back as the -1 sentinel. Every other stat
+    passes maxDets explicitly and is unaffected, which is why only this one
+    broke -- and why it looked like a real zero next to a healthy map50.
+
+    Observed on a real run: map50=0.165, map75=0.038, and map50_95=0.0000
+    exactly. The sentinel clamp added earlier, correct in itself, turned an
+    obvious error into a plausible number.
+
+    Reading the array directly means every figure uses the same maxDets, which
+    is what "protocol" is supposed to mean, and removes any dependence on the
+    layout of a 12-element vector.
+
+    precision has shape [iou, recall, category, area, maxdet]; iou index 0 is
+    0.50 and index 5 is 0.75; area 0/1/2/3 is all/small/medium/large; maxdet
+    index -1 is our configured value.
+    """
+    precision = coco_eval.eval["precision"]
+    recall = coco_eval.eval["recall"]
+
     return {
-        "map50_95": _score(stats[0]),
-        "map50": _score(stats[1]),
-        "map75": _score(stats[2]),
-        "ap_small": _score(stats[3]),
-        "ap_medium": _score(stats[4]),
-        "ap_large": _score(stats[5]),
-        "ar100": _score(stats[8]),
+        "map50_95": _mean_over_valid(precision[:, :, :, 0, -1]),
+        "map50": _mean_over_valid(precision[0, :, :, 0, -1]),
+        "map75": _mean_over_valid(precision[5, :, :, 0, -1]),
+        "ap_small": _mean_over_valid(precision[:, :, :, 1, -1]),
+        "ap_medium": _mean_over_valid(precision[:, :, :, 2, -1]),
+        "ap_large": _mean_over_valid(precision[:, :, :, 3, -1]),
+        "ar100": _mean_over_valid(recall[:, :, 0, -1]),
     }
 
 
@@ -209,7 +239,7 @@ def evaluate_predictions(gt_path: Path, pred_path: Path, split: str) -> dict:
             coco_eval.evaluate()
             coco_eval.accumulate()
             coco_eval.summarize()
-            global_metrics = _summary(coco_eval.stats)
+            global_metrics = _summary(coco_eval)
             per_class = _per_class(coco_eval, coco_gt, categories)
         else:
             # No detections is a legitimate result, not an error: a collapsed
