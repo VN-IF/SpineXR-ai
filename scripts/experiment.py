@@ -82,6 +82,10 @@ def run(
     write_manifest(
         run_dir,
         experiment=name,
+        # The critique rule that compares against a baseline reads this from the
+        # manifest, not from the config -- a run must stay self-describing after
+        # its config file has moved on. Without it that rule silently never fires.
+        baseline=cfg["meta"].get("baseline"),
         framework=cfg["framework"],
         seed=cfg["train"].get("seed"),
         git_commit=commit,
