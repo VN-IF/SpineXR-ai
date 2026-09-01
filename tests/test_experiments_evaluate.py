@@ -109,7 +109,7 @@ class TestSchema:
     def test_shape_is_stable_and_covers_every_class(self, tmp_dir, gt_file):
         m = evaluate_predictions(gt_file, _preds(tmp_dir, [_hit()]), split="val")
 
-        assert m["schema_version"] == 1
+        assert m["schema_version"] == 2
         assert m["protocol_version"] == PROTOCOL_VERSION
         assert m["split"] == "val"
         assert set(m["per_class"]) == {"Osteophytes", "Disc space narrowing"}

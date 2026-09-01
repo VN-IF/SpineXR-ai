@@ -70,6 +70,25 @@ class RunDir:
         return self.path / "config.resolved.yaml"
 
     @property
+    def experiment_config_path(self) -> Path:
+        """The leaf experiment file as written, not the merged result.
+
+        With a single-parent chain this file IS the diff against its parent,
+        which is why the report can print it verbatim instead of running a
+        config-diffing engine over the resolved config.
+        """
+        return self.path / "experiment.yaml"
+
+    @property
+    def notes_path(self) -> Path:
+        """Human commentary. Generated code must never open this for writing."""
+        return self.path / "NOTES.md"
+
+    @property
+    def report_path(self) -> Path:
+        return self.path / "REPORT.md"
+
+    @property
     def last_checkpoint(self) -> Path:
         """Where ultralytics writes its rolling checkpoint; what resume reads."""
         return self.framework_dir / "train" / "weights" / "last.pt"

@@ -197,3 +197,215 @@ def critique(
         *_c5_variance(metrics, manifest, peers),
         *_c6_test_discipline(manifest, peers),
     ]
+
+
+# ---------------------------------------------------------------------------
+# REPORT.md
+#
+# f-strings and textwrap, not jinja2: a template file living apart from the
+# code that fills it buys nothing at this size, and it would be a new core
+# dependency.
+#
+# NOTES.md is a SEPARATE file this module never opens for writing. An earlier
+# design kept human commentary inside REPORT.md between markers and asked the
+# generator to preserve it -- a two-way merge on a generated file, with edge
+# cases (missing marker, duplicated marker, marker inside a code fence, text
+# written outside the block) that all end the same way: somebody's writing is
+# gone. A file the generator cannot open cannot be lost to a regeneration bug.
+# ---------------------------------------------------------------------------
+
+LEVEL_ICON = {"FAIL": "🛑", "WARN": "⚠️", "NOTE": "ℹ️"}
+
+
+def _fmt(value, spec: str = ".4f") -> str:
+    return format(value, spec) if isinstance(value, int | float) else "—"
+
+
+def _results_table(metrics: dict) -> str:
+    per_class = metrics.get("per_class") or {}
+    if not per_class:
+        return "_No evaluation on record for this run._"
+
+    fn = metrics.get("fn_by_area") or {}
+    header = (
+        "| Class | GT | AP@50 | AP@75 | P | R | missed S/M/L |\n|---|---:|---:|---:|---:|---:|---|"
+    )
+    rows = []
+    for name, row in sorted(per_class.items(), key=lambda kv: -kv[1].get("gt_count", 0)):
+        buckets = fn.get(name, {})
+        missed = "/".join(str(buckets.get(k, 0)) for k in ("small", "medium", "large"))
+        rows.append(
+            f"| {name} | {row.get('gt_count', 0)} | {_fmt(row.get('ap50'))} | "
+            f"{_fmt(row.get('ap75'))} | {_fmt(row.get('precision'), '.3f')} | "
+            f"{_fmt(row.get('recall'), '.3f')} | {missed} |"
+        )
+    return "\n".join([header, *rows])
+
+
+def _confusion_table(metrics: dict) -> str:
+    confusion = metrics.get("confusion")
+    if not confusion:
+        # Say WHICH kind of absence this is. "The model found nothing" and
+        # "this run was scored before the analysis existed" look identical in
+        # an empty section, and only one of them is about the model.
+        if metrics and metrics.get("schema_version", 0) < 2:
+            return (
+                f"_Not available: this run was scored under metrics schema v"
+                f"{metrics.get('schema_version')}, before the error analysis existed. "
+                "Re-run `experiment.py eval` to produce it._"
+            )
+        return "_Not computed._"
+    axes, matrix = confusion["axes"], confusion["matrix"]
+    head = "| actual \ predicted | " + " | ".join(axes) + " |"
+    sep = "|---" * (len(axes) + 1) + "|"
+    rows = [
+        f"| **{axes[i]}** | " + " | ".join(str(v) for v in matrix[i]) + " |"
+        for i in range(len(axes))
+    ]
+    note = (
+        f"\n\nRows are ground truth, columns are predictions, at conf="
+        f"{confusion.get('conf', '?')}. Reading a row answers the question that "
+        "matters: of this class's boxes, where did they go. The last column is "
+        "ground truth that was never detected at all."
+    )
+    return "\n".join([head, sep, *rows]) + note
+
+
+def _critique_section(verdicts: list[Verdict]) -> str:
+    if not verdicts:
+        return (
+            "No rule fired. That is not a claim the run is good — only that "
+            "nothing the six rules can see went wrong."
+        )
+    return "\n".join(
+        f"- {LEVEL_ICON.get(v.level, '')} **{v.level} {v.rule}** — {v.message}" for v in verdicts
+    )
+
+
+def render_report(
+    *,
+    manifest: dict,
+    metrics: dict,
+    train_metrics: list[dict],
+    verdicts: list[Verdict],
+    experiment_yaml: str,
+) -> str:
+    """Render REPORT.md. Pure: everything it needs is passed in."""
+    global_metrics = metrics.get("global") or {}
+    env = manifest.get("env") or {}
+    preprocessing = manifest.get("preprocessing") or {}
+    splits = manifest.get("splits_sha256") or {}
+    status = manifest.get("status", "unknown")
+
+    failure = ""
+    if manifest.get("error"):
+        failure = (
+            f"\n> **This run did not finish.** `{manifest['error']}`\n>\n"
+            "> Kept deliberately: a run that dies tells you something a missing "
+            "run does not. An OOM at a given batch size and image size is a "
+            "measurement of the hardware envelope.\n"
+        )
+
+    epochs = len(train_metrics)
+    best = (
+        max(range(epochs), key=lambda i: train_metrics[i].get("val_map50", 0)) if epochs else None
+    )
+
+    return f"""# {manifest.get("experiment", "?")} — `{manifest.get("run_id", "?")}`
+
+**Status:** {status} · **Protocol:** v{manifest.get("protocol_version", "?")} · \
+**Seed:** {manifest.get("seed", "?")} · **Duration:** {manifest.get("duration_s", "?")}s
+{failure}
+## 1. The experiment
+
+With a single-parent config chain, this file is the whole diff against its parent.
+
+```yaml
+{experiment_yaml.rstrip()}
+```
+
+## 2. Provenance
+
+| | |
+|---|---|
+| Commit | `{manifest.get("git_commit", "?")}`{" (dirty)" if manifest.get("git_dirty") else ""} |
+| Split hashes | {", ".join(f"{k}=`{v[:8]}`" for k, v in sorted(splits.items())) or "—"} |
+| Preprocessing | `{str(preprocessing.get("content_sha256", "—"))[:8]}` \
+{preprocessing.get("params", "")} |
+| Hardware | {env.get("gpu", "CPU")} |
+| Versions | {", ".join(f"{k}={v}" for k, v in sorted(env.items()) if k != "gpu") or "—"} |
+
+Both hashes matter. The split files list paths, so they stay byte-identical when
+preprocessing changes underneath them.
+
+## 3. Results
+
+**mAP@0.5 = {_fmt(global_metrics.get("map50"))}** · \
+mAP@0.5:0.95 = {_fmt(global_metrics.get("map50_95"))} · \
+AP_small = {_fmt(global_metrics.get("ap_small"))} · \
+AP_large = {_fmt(global_metrics.get("ap_large"))}
+
+{_results_table(metrics)}
+
+Every number here comes from `evaluate.py` via pycocotools. The `val_map50` in
+`train_metrics.jsonl` is the framework's own and is for convergence only.
+
+## 4. Confusion
+
+{_confusion_table(metrics)}
+
+## 5. Convergence
+
+{f"Best epoch **{best}** of {epochs}." if best is not None else "_No epochs recorded._"}
+See `plots/` for the curve, and `train_metrics.jsonl` for the numbers.
+
+## 6. Critique
+
+{_critique_section(verdicts)}
+
+## 7. Notes
+
+Human commentary lives in `NOTES.md`, which this report never touches.
+"""
+
+
+def write_report(run, peers: list[tuple[dict, dict]]) -> "object":
+    """Gather what the run holds, render, and write. Creates NOTES.md if absent."""
+    import json as _json
+
+    manifest = _json.loads(run.manifest_path.read_text())
+
+    metrics_path = run.eval_dir / "val_metrics.json"
+    metrics = _json.loads(metrics_path.read_text()) if metrics_path.exists() else {}
+
+    train_metrics = []
+    if run.train_metrics_path.exists():
+        for line in run.train_metrics_path.read_text().splitlines():
+            if line.strip():
+                train_metrics.append(_json.loads(line))
+
+    experiment_yaml = (
+        run.experiment_config_path.read_text()
+        if run.experiment_config_path.exists()
+        else "# experiment.yaml not recorded for this run"
+    )
+
+    verdicts = critique(metrics, manifest, train_metrics, peers)
+    run.report_path.write_text(
+        render_report(
+            manifest=manifest,
+            metrics=metrics,
+            train_metrics=train_metrics,
+            verdicts=verdicts,
+            experiment_yaml=experiment_yaml,
+        )
+    )
+
+    # Created empty, never rewritten. This is the only interaction this module
+    # has with NOTES.md, and it is why regeneration cannot lose anything.
+    if not run.notes_path.exists():
+        run.notes_path.write_text(
+            f"# Notes — {manifest.get('run_id', '?')}\n\n"
+            "_Yours. REPORT.md is regenerated freely; this file is never touched._\n"
+        )
+    return run.report_path

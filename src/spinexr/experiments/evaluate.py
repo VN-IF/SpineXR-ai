@@ -23,7 +23,12 @@ from pycocotools.cocoeval import COCOeval
 
 from spinexr.experiments import PROTOCOL, PROTOCOL_VERSION
 
-SCHEMA_VERSION = 1
+# 2: added `confusion`, `fn_by_area`, and precision/recall inside per_class.
+# Bumped rather than left alone because a report reading a v1 file has to be
+# able to say WHY a section is empty -- "this run predates the analysis" is a
+# different statement from "this model produced nothing".
+SCHEMA_VERSION = 2
+ERROR_ANALYSIS_SCHEMA = 2
 GLOBAL_KEYS = ("map50_95", "map50", "map75", "ap_small", "ap_medium", "ap_large", "ar100")
 
 

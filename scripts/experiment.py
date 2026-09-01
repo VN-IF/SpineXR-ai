@@ -78,6 +78,9 @@ def run(
     name = cfg["meta"]["name"]
     run_dir = create_run(name, root=EXPERIMENTS_DIR, commit=commit, dirty=dirty)
     run_dir.config_path.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
+    # The leaf file too, not only the merged result: with a single-parent
+    # chain it is the diff against the parent, and the report prints it.
+    run_dir.experiment_config_path.write_text(Path(config).read_text())
 
     write_manifest(
         run_dir,
