@@ -75,12 +75,13 @@ class TestValidationErrors:
         assert result.returncode != 0
         assert "--config" in (result.stdout + result.stderr)
 
-    def test_resume_is_not_silently_a_no_op(self, tmp_dir):
-        """Half-built resume would lose hours of training; it must refuse loudly."""
-        result = _run_cli("run", "--resume", "some-run-id")
+    def test_resume_refuses_an_unknown_run_naming_it(self):
+        """Refusing loudly is the whole contract: a resume that quietly starts
+        over costs the same GPU hours and lies about what the weights are."""
+        result = _run_cli("run", "--resume", "no-such-run-id")
 
         assert result.returncode != 0
-        assert "resume" in (result.stdout + result.stderr).lower()
+        assert "no-such-run-id" in (result.stdout + result.stderr)
 
 
 class TestEval:

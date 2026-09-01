@@ -25,8 +25,10 @@ from spinexr.experiments.config import ConfigError, resolve_config
 from spinexr.experiments.evaluate import evaluate_predictions, write_metrics
 from spinexr.experiments.run import (
     RunDir,
+    assert_resumable,
     create_run,
     git_state,
+    open_run,
     preprocessing_fingerprint,
     split_hashes,
     update_manifest,
@@ -47,16 +49,14 @@ def run(
     seed: int | None = typer.Option(None, help="Override train.seed — for a second seed."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Resolve and validate only."),
     resume: str | None = typer.Option(None, "--resume", help="Run id to continue."),
+    allow_commit_change: bool = typer.Option(
+        False, help="Permit resuming at a different commit than the run started at."
+    ),
 ) -> None:
     """Train one experiment into a fresh run directory."""
     if resume:
-        typer.echo(
-            "--resume is not implemented in this PR. Porting the W&B run-id "
-            "continuity logic belongs with the report work; a half-built resume "
-            "would silently lose hours of training.",
-            err=True,
-        )
-        raise typer.Exit(2)
+        _resume_run(resume, allow_commit_change)
+        return
     if config is None:
         typer.echo("--config is required. See configs/experiments/.", err=True)
         raise typer.Exit(2)
@@ -109,6 +109,44 @@ def run(
         duration_s=int((datetime.now() - started).total_seconds()),
     )
     typer.echo(f"Done. Next: python scripts/experiment.py eval --run {run_dir.path.name}")
+
+
+def _resume_run(run_id: str, allow_commit_change: bool) -> None:
+    """Continue an interrupted run in place.
+
+    The config is reloaded from the run's own config.resolved.yaml rather than
+    re-resolved from configs/: the files on disk may have moved since, and a
+    resume must continue the run that exists, not the one the repo would
+    produce today.
+    """
+    commit, dirty = git_state(PROJECT_ROOT)
+    try:
+        run_dir = open_run(run_id, root=EXPERIMENTS_DIR)
+        assert_resumable(run_dir, commit=commit, allow_commit_change=allow_commit_change)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+
+    cfg = yaml.safe_load(run_dir.config_path.read_text())
+    update_manifest(run_dir, status="running", resumed_at=datetime.now().astimezone().isoformat())
+    typer.echo(f"Resuming {run_id} from {run_dir.last_checkpoint}")
+
+    set_seed(int(cfg["train"].get("seed", 42)))
+    started = datetime.now()
+    try:
+        get_adapter(cfg["framework"])().fit(cfg, run_dir, resume=True)
+    except Exception as exc:
+        update_manifest(run_dir, status="failed", error=repr(exc))
+        typer.echo(f"Resume failed; manifest marked failed: {exc}", err=True)
+        raise
+
+    update_manifest(
+        run_dir,
+        status="done",
+        finished_at=datetime.now().astimezone().isoformat(),
+        duration_s=int((datetime.now() - started).total_seconds()),
+    )
+    typer.echo(f"Done. Next: python scripts/experiment.py eval --run {run_id}")
 
 
 @app.command("eval")

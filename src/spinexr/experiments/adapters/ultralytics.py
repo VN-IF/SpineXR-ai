@@ -194,23 +194,36 @@ def materialize_data_yaml(data_ns: dict, run) -> Path:
 class UltralyticsAdapter:
     framework = "ultralytics"
 
-    def fit(self, cfg: dict, run) -> None:
+    def fit(self, cfg: dict, run, resume: bool = False) -> None:
         arch = cfg["model"]["arch"]
         data_ns = cfg["data"]
         data_yaml = materialize_data_yaml(data_ns, run)
 
-        model = _model_class(arch)(arch)
+        # Resuming needs the CHECKPOINT as the model. Passing the architecture
+        # with resume=True is a silent no-op: ultralytics starts from scratch,
+        # burns the same hours, and reports success.
+        model_source = str(run.last_checkpoint) if resume else arch
+        model = _model_class(arch)(model_source)
         model.add_callback("on_fit_epoch_end", make_metrics_callback(run.train_metrics_path))
-        model.train(
-            data=str(data_yaml),
-            imgsz=data_ns.get("imgsz", 1024),
-            cache=data_ns.get("cache", False),
-            workers=data_ns.get("workers", 8),
-            project=str(run.framework_dir),
-            name="train",
-            exist_ok=True,
-            **cfg["train"],
-        )
+
+        if resume:
+            # Deliberately no other kwargs. With resume=True ultralytics
+            # restores every training argument from the checkpoint, and passing
+            # them again either conflicts or -- worse -- silently overrides the
+            # schedule the first half of the run was trained under, which would
+            # make the two halves incomparable within one set of weights.
+            model.train(resume=True)
+        else:
+            model.train(
+                data=str(data_yaml),
+                imgsz=data_ns.get("imgsz", 1024),
+                cache=data_ns.get("cache", False),
+                workers=data_ns.get("workers", 8),
+                project=str(run.framework_dir),
+                name="train",
+                exist_ok=True,
+                **cfg["train"],
+            )
         # Copy the checkpoint out of the framework's own directory so the run
         # folder stays self-describing even if ultralytics changes its layout.
         best = run.framework_dir / "train" / "weights" / "best.pt"

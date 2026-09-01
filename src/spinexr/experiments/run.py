@@ -69,6 +69,48 @@ class RunDir:
     def config_path(self) -> Path:
         return self.path / "config.resolved.yaml"
 
+    @property
+    def last_checkpoint(self) -> Path:
+        """Where ultralytics writes its rolling checkpoint; what resume reads."""
+        return self.framework_dir / "train" / "weights" / "last.pt"
+
+
+def open_run(run_id: str, root: Path) -> RunDir:
+    """Return an existing run directory, or raise."""
+    run = RunDir(Path(root) / "runs" / run_id)
+    if not run.manifest_path.exists():
+        raise FileNotFoundError(f"No such run: {run_id} (looked in {run.path})")
+    return run
+
+
+def assert_resumable(run: RunDir, commit: str, allow_commit_change: bool = False) -> None:
+    """Refuse a resume that would quietly produce something other than a resume.
+
+    Two refusals, both because the failure is otherwise invisible.
+
+    Without a checkpoint there is nothing to continue from, and ultralytics
+    would cheerfully start from scratch — burning the same hours and leaving a
+    manifest that claims a history the weights do not have.
+
+    At a different commit, the epochs after the resume come from different code
+    than the run id names. That is a reproducibility hole in the one artefact
+    whose entire purpose is reproducibility, so it is refused unless someone
+    says explicitly that they meant it.
+    """
+    if not run.last_checkpoint.exists():
+        raise FileNotFoundError(
+            f"Cannot resume {run.path.name}: no last.pt at {run.last_checkpoint}. "
+            "Nothing to continue from — start a new run instead."
+        )
+
+    recorded = json.loads(run.manifest_path.read_text()).get("git_commit")
+    if recorded and recorded != commit and not allow_commit_change:
+        raise ValueError(
+            f"Cannot resume {run.path.name}: started at commit {recorded}, HEAD is "
+            f"{commit}. Later epochs would come from different code than the run id "
+            "names. Pass --allow-commit-change if that is deliberate."
+        )
+
 
 def git_state(repo: Path) -> tuple[str, bool]:
     """Return (short commit sha, dirty flag). ('unknown', True) outside a repo.

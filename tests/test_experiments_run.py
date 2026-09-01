@@ -3,8 +3,11 @@
 import json
 import re
 
+import pytest
+
 from spinexr.experiments import PROTOCOL_VERSION
 from spinexr.experiments.run import (
+    assert_resumable,
     create_run,
     make_run_id,
     split_hashes,
@@ -146,3 +149,77 @@ class TestGitStateOverride:
 
         commit, _ = git_state(tmp_dir)
         assert commit == "unknown"  # tmp_dir is not a repo
+
+
+class TestResume:
+    """Resume must refuse more often than it accepts.
+
+    A resume that silently starts from scratch looks like a resume, costs the
+    same hours, and leaves a run whose manifest claims a history it does not
+    have. On interruptible GPUs that is most of a month's budget.
+    """
+
+    def _run_with_checkpoint(self, tmp_dir, commit="aaaaaaa"):
+        from spinexr.experiments.run import create_run, write_manifest
+
+        run = create_run("m", root=tmp_dir)
+        run.last_checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        run.last_checkpoint.write_bytes(b"fake checkpoint")
+        write_manifest(run, git_commit=commit)
+        return run
+
+    def test_open_run_returns_the_existing_directory(self, tmp_dir):
+        from spinexr.experiments.run import create_run, open_run, write_manifest
+
+        made = create_run("m", root=tmp_dir)
+        write_manifest(made, git_commit="aaaaaaa")
+
+        assert open_run(made.path.name, root=tmp_dir).path == made.path
+
+    def test_open_run_raises_for_an_unknown_id(self, tmp_dir):
+        from spinexr.experiments.run import open_run
+
+        with pytest.raises(FileNotFoundError, match="nope"):
+            open_run("nope", root=tmp_dir)
+
+    def test_last_checkpoint_points_into_the_framework_dir(self, tmp_dir):
+        from spinexr.experiments.run import create_run
+
+        run = create_run("m", root=tmp_dir)
+
+        assert run.last_checkpoint.name == "last.pt"
+        assert run.framework_dir in run.last_checkpoint.parents
+
+    def test_refuses_when_no_checkpoint_exists(self, tmp_dir):
+        from spinexr.experiments.run import assert_resumable, create_run, write_manifest
+
+        run = create_run("m", root=tmp_dir)
+        write_manifest(run, git_commit="aaaaaaa")
+
+        with pytest.raises(FileNotFoundError, match="last.pt"):
+            assert_resumable(run, commit="aaaaaaa")
+
+    def test_refuses_when_the_commit_moved(self, tmp_dir):
+        """Later epochs would come from different code than the run id names."""
+        run = self._run_with_checkpoint(tmp_dir, commit="aaaaaaa")
+
+        with pytest.raises(ValueError, match="commit"):
+            assert_resumable(run, commit="bbbbbbb")
+
+    def test_refusal_leaves_the_manifest_untouched(self, tmp_dir):
+        run = self._run_with_checkpoint(tmp_dir, commit="aaaaaaa")
+
+        with pytest.raises(ValueError):
+            assert_resumable(run, commit="bbbbbbb")
+
+        assert json.loads(run.manifest_path.read_text())["git_commit"] == "aaaaaaa"
+
+    def test_allowed_when_the_commit_matches(self, tmp_dir):
+        run = self._run_with_checkpoint(tmp_dir, commit="aaaaaaa")
+
+        assert_resumable(run, commit="aaaaaaa")  # must not raise
+
+    def test_explicit_flag_overrides_the_commit_refusal(self, tmp_dir):
+        run = self._run_with_checkpoint(tmp_dir, commit="aaaaaaa")
+
+        assert_resumable(run, commit="bbbbbbb", allow_commit_change=True)

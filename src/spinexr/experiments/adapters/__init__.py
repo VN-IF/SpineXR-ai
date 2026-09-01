@@ -24,9 +24,15 @@ _ADAPTERS: dict[str, type] = {}
 class Adapter(Protocol):
     framework: str
 
-    def fit(self, cfg: dict, run) -> None:
+    def fit(self, cfg: dict, run, resume: bool = False) -> None:
         """Train. Write checkpoints under run.weights_dir and one JSON line
-        per epoch to run.train_metrics_path. Returns nothing."""
+        per epoch to run.train_metrics_path. Returns nothing.
+
+        With resume=True, continue from run.last_checkpoint rather than
+        starting over. An adapter that cannot resume should raise, never
+        quietly restart: on interruptible GPUs a silent restart costs the
+        same hours and produces weights whose history the manifest
+        misdescribes."""
 
     def predict(self, cfg: dict, run, split: str) -> Path:
         """Write COCO-format detections for `split` and return the path."""
