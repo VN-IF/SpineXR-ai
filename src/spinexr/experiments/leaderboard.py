@@ -29,12 +29,17 @@ from pathlib import Path
 # outside.
 STALE_AFTER_SECONDS = 12 * 60 * 60
 
-# Runs whose id carries this marker are wiring checks, not measurements.
-# E000_smoke's own header says never to cite its numbers, and
-# experiments/.gitignore already keeps them out of the record; a leaderboard
-# that ranks one, or a critique rule that treats one as a baseline seed, would
-# be reading a number the project has declared meaningless.
-SMOKE_MARKER = "__smoke__"
+# Any experiment whose name starts with "smoke" is a wiring or capacity
+# check, not a measurement. Matched as a PREFIX rather than the exact token
+# so that smoke_capacity, smoke_e001 and friends are covered too -- the
+# first version required exactly "__smoke__" and would have silently let
+# every variant onto the leaderboard.
+#
+# These runs' numbers are explicitly not citable, and experiments/.gitignore
+# already keeps them out of the record. A table that ranks one, or a
+# critique rule that treats one as a baseline seed, would be reading a
+# number the project has declared meaningless.
+SMOKE_MARKER = "__smoke"
 
 PUBLISHED_BASELINE = {
     "name": "Sparse R-CNN (ResNet-50)",

@@ -1,0 +1,25 @@
+# CAPACITY PROBE — E001 at full resolution, ten epochs.
+#
+# Answers the one question that cannot be answered without spending money:
+# does batch=8 at imgsz=1024 fit a 16 GB T4 with the P2 head, and how long is
+# an epoch really? A full E001 is an estimated 10-12 GPU-hours, roughly a
+# quarter of the monthly budget, and every bug in this project so far has been
+# the kind that only appears on a real run. One hour to de-risk eleven.
+#
+# Identical to E001 in every respect except `epochs`, so the measured
+# per-epoch time extrapolates and an OOM here means an OOM there.
+#
+# Named smoke_* on purpose: the leaderboard and the critique rules exclude
+# anything so named, because ten epochs of a 120-epoch schedule is not a
+# result and must never be cited or used as a baseline seed.
+
+extends: models/yolo11s_p2.yaml
+
+meta:
+    name: smoke_capacity
+    hypothesis: >
+        Not a hypothesis. Capacity and timing probe for E001.
+
+train:
+    epochs: 10
+    patience: 10 # No early stop within the probe; we want all ten epochs timed.
