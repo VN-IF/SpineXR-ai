@@ -27,15 +27,45 @@ def sample_annotations_csv(tmp_dir):
     """Create a minimal VinDr-style annotations CSV for testing."""
     csv_path = tmp_dir / "annotations.csv"
     rows = [
-        ["study_id", "series_id", "image_id", "rad_id", "lesion_type", "xmin", "ymin", "xmax", "ymax"],
+        [
+            "study_id",
+            "series_id",
+            "image_id",
+            "rad_id",
+            "lesion_type",
+            "xmin",
+            "ymin",
+            "xmax",
+            "ymax",
+        ],
         ["study1", "series1", "img001", "rad1", "Osteophytes", "100.0", "200.0", "150.0", "280.0"],
         ["study1", "series1", "img001", "rad1", "Osteophytes", "300.0", "400.0", "350.0", "450.0"],
         ["study1", "series1", "img001", "rad2", "Osteophytes", "102.0", "198.0", "148.0", "282.0"],
         ["study1", "series1", "img002", "rad1", "No finding", "", "", "", ""],
         ["study1", "series1", "img002", "rad2", "No finding", "", "", "", ""],
         ["study1", "series1", "img002", "rad3", "No finding", "", "", "", ""],
-        ["study2", "series2", "img003", "rad1", "Vertebral collapse", "50.0", "100.0", "200.0", "300.0"],
-        ["study2", "series2", "img003", "rad2", "Vertebral collapse", "55.0", "95.0", "195.0", "305.0"],
+        [
+            "study2",
+            "series2",
+            "img003",
+            "rad1",
+            "Vertebral collapse",
+            "50.0",
+            "100.0",
+            "200.0",
+            "300.0",
+        ],
+        [
+            "study2",
+            "series2",
+            "img003",
+            "rad2",
+            "Vertebral collapse",
+            "55.0",
+            "95.0",
+            "195.0",
+            "305.0",
+        ],
     ]
     with open(csv_path, "w", newline="") as f:
         writer = csv.writer(f)

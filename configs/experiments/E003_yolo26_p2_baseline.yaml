@@ -11,3 +11,9 @@ meta:
         9.58M params). Being NMS-free, it also tests whether removing the
         NMS stage helps or hurts on densely-annotated spine images, where
         several Osteophytes can sit close together on adjacent vertebrae.
+
+        CONFOUND, stated up front: this runs with freeze:0 while E001 runs with
+        freeze:10, because COCO weights transfer 165/198 backbone tensors here
+        against 198/198 there, and freezing would pin the remainder as random.
+        The two therefore differ in architecture AND in freeze policy. If this
+        wins, re-run it with freeze:10 before calling the gain architectural.

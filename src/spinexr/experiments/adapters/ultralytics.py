@@ -204,6 +204,17 @@ class UltralyticsAdapter:
         # burns the same hours, and reports success.
         model_source = str(run.last_checkpoint) if resume else arch
         model = _model_class(arch)(model_source)
+
+        # Transfer pretrained weights into a custom architecture. A .yaml arch
+        # is randomly initialised, and yolo11s-p2 is a custom arch, so E001's
+        # freeze:10 would otherwise freeze a RANDOM backbone for 120 epochs --
+        # roughly ten GPU-hours producing a number that means nothing, while
+        # looking like a successful run. The old config documented this load as
+        # a manual one-off and nothing performed it, which reads as handled.
+        # Measured: 198/198 backbone tensors transfer.
+        init_weights = cfg["model"].get("init_weights")
+        if init_weights and not resume:
+            model = model.load(init_weights)
         model.add_callback("on_fit_epoch_end", make_metrics_callback(run.train_metrics_path))
 
         if resume:

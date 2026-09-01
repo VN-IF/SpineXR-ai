@@ -143,22 +143,46 @@ class TestStrideCompatibility:
 
 
 class TestFreezeContract:
-    """Benchmarked models rely on freeze=10 to protect COCO BatchNorm stats
-    from small-batch noise on rare-class-empty batches. Drift here silently
-    disables the fix.
+    """Freezing is only meaningful over weights that were transferred.
 
-    Checked against the MODEL configs rather than the experiments: freeze is
-    a model-level decision, and an experiment is entitled to override it --
-    E000_smoke sets freeze=0 deliberately so the smoke exercises a full
-    backward pass.
+    An earlier version of this test asserted every model config sets freeze=10.
+    That was too rigid, and measurement made it actively wrong: COCO weights
+    transfer 198/198 backbone tensors into yolo11s-p2 but only 165/198 into
+    yolo26s-p2, so freezing the latter would pin 33 tensors as random for the
+    whole run. The real contract is the conditional one.
     """
 
-    def test_freeze_value_set_to_10(self, model_cfg):
-        assert model_cfg["train"].get("freeze") == 10, (
-            f"freeze={model_cfg['train'].get('freeze')!r}; expected 10. "
-            "Backbone freeze protects COCO BatchNorm statistics from "
-            "small-batch noise on rare-class-empty batches."
+    def test_freezing_requires_weights_to_freeze(self, model_cfg):
+        """The rationale is 'protect COCO BatchNorm statistics', so there have
+        to be some.
+
+        Two legitimate sources. A `.pt` arch IS a pretrained checkpoint --
+        rtdetr-l.pt arrives with COCO weights and needs no transfer. A `.yaml`
+        arch is a layer specification and is randomly initialised, so it needs
+        an explicit init_weights. Only the second case can silently freeze
+        random tensors, which is why the rule is conditional rather than a
+        blanket demand for init_weights.
+        """
+        model = model_cfg["model"]
+        if not model_cfg["train"].get("freeze"):
+            return
+
+        arch = str(model.get("arch", ""))
+        pretrained_arch = arch.endswith((".pt", ".pth"))
+        assert pretrained_arch or model.get("init_weights"), (
+            f"freeze is set but arch {arch!r} is a layer spec with no "
+            "init_weights: this would pin a randomly initialised backbone for "
+            "the entire run"
         )
+
+    def test_yolo11s_p2_keeps_its_documented_freeze(self):
+        """The one config whose freeze value has a measured justification:
+        full 198/198 transfer, and BN drift at batch=8 on rare-class-empty
+        batches."""
+        cfg = resolve_config(CONFIGS_DIR / "models" / "yolo11s_p2.yaml", configs_root=CONFIGS_DIR)
+
+        assert cfg["train"]["freeze"] == 10
+        assert cfg["model"]["init_weights"] == "yolo11s.pt"
 
 
 class TestMetaContract:

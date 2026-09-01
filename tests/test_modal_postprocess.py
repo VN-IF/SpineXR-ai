@@ -145,18 +145,28 @@ class TestVertebraRegion:
 class TestRescaleBbox:
     def test_identity_when_resized_matches_original(self):
         result = rescale_bbox(
-            10.0, 20.0, 100.0, 200.0,
-            resized_w=512, resized_h=512,
-            original_w=512, original_h=512,
+            10.0,
+            20.0,
+            100.0,
+            200.0,
+            resized_w=512,
+            resized_h=512,
+            original_w=512,
+            original_h=512,
         )
         assert result == {"x1": 10.0, "y1": 20.0, "x2": 100.0, "y2": 200.0}
 
     def test_uniform_2x_scale(self):
         # resized 512 -> original 1024 means coords double on both axes.
         result = rescale_bbox(
-            10.0, 20.0, 100.0, 200.0,
-            resized_w=512, resized_h=512,
-            original_w=1024, original_h=1024,
+            10.0,
+            20.0,
+            100.0,
+            200.0,
+            resized_w=512,
+            resized_h=512,
+            original_w=1024,
+            original_h=1024,
         )
         assert result == {"x1": 20.0, "y1": 40.0, "x2": 200.0, "y2": 400.0}
 
@@ -165,9 +175,14 @@ class TestRescaleBbox:
         # sy = 1000/512. Both ≈ 1.953125, but the test pins exact values so a
         # regression that swaps width/height is detectable.
         result = rescale_bbox(
-            100.0, 50.0, 200.0, 150.0,
-            resized_w=1024, resized_h=512,
-            original_w=2000, original_h=1000,
+            100.0,
+            50.0,
+            200.0,
+            150.0,
+            resized_w=1024,
+            resized_h=512,
+            original_w=2000,
+            original_h=1000,
         )
         sx = 2000 / 1024
         sy = 1000 / 512

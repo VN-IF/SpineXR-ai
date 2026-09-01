@@ -30,9 +30,7 @@ class TestValidateResponse:
         # to callback_error_url. HTTP 200 is misleading here — smoke test
         # must treat it as failure.
         with pytest.raises(typer.Exit) as exc:
-            validate_response(
-                {"status": "error", "run_id": "abc"}, expected_run_id="abc"
-            )
+            validate_response({"status": "error", "run_id": "abc"}, expected_run_id="abc")
         assert exc.value.exit_code == 1
 
     def test_fails_on_missing_status(self):
@@ -43,6 +41,4 @@ class TestValidateResponse:
         # If the endpoint echoed back a different run_id we sent, something
         # is wrong with request routing or our payload — surface loud.
         with pytest.raises(typer.Exit):
-            validate_response(
-                {"status": "ok", "run_id": "xyz"}, expected_run_id="abc"
-            )
+            validate_response({"status": "ok", "run_id": "xyz"}, expected_run_id="abc")

@@ -307,3 +307,56 @@ class TestMissingMetricIsLoud:
             make_metrics_callback(tmp_dir / "m.jsonl")(_Trainer())
 
         assert "absent from trainer.metrics" not in caplog.text
+
+
+class TestPretrainedTransferActuallyHappens:
+    """A .yaml architecture is randomly initialised.
+
+    yolo11s_p2 sets freeze:10 to protect COCO BatchNorm statistics -- which
+    presupposes COCO weights. Without a transfer the config would freeze a
+    RANDOM backbone for 120 epochs: about ten GPU-hours, a quarter of the
+    monthly budget, producing a number that means nothing while looking like a
+    successful run. The old config described the transfer as a manual step and
+    nothing performed it.
+    """
+
+    def test_no_config_freezes_a_randomly_initialised_backbone(self):
+        """A .pt arch arrives pretrained; a .yaml arch does not.
+
+        Only the second case can freeze random tensors, so only it needs an
+        explicit transfer. rtdetr-l.pt is the counterexample that made the
+        first version of this rule wrong.
+        """
+        from pathlib import Path
+
+        import yaml as _yaml
+
+        configs = Path(__file__).resolve().parents[1] / "configs" / "models"
+        for path in sorted(configs.glob("*.yaml")):
+            spec = _yaml.safe_load(path.read_text())
+            model = spec.get("model") or {}
+            if not (spec.get("train") or {}).get("freeze"):
+                continue
+            arch = str(model.get("arch", ""))
+            assert arch.endswith((".pt", ".pth")) or model.get("init_weights"), (
+                f"{path.name} freezes layers over a layer-spec arch with no "
+                "init_weights: the frozen backbone would stay random"
+            )
+
+    def test_the_adapter_transfers_weights_when_asked(self, tmp_dir):
+        """Guards the wiring, not ultralytics: asserts fit() calls .load()."""
+        import inspect
+
+        from spinexr.experiments.adapters import ultralytics as mod
+
+        source = inspect.getsource(mod.UltralyticsAdapter.fit)
+        assert "init_weights" in source and ".load(" in source
+
+    def test_transfer_is_skipped_on_resume(self, tmp_dir):
+        """Resuming must continue from the checkpoint, not re-seed from COCO."""
+        import inspect
+
+        from spinexr.experiments.adapters import ultralytics as mod
+
+        source = inspect.getsource(mod.UltralyticsAdapter.fit)
+        assert "not resume" in source

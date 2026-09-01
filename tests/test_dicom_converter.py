@@ -126,9 +126,9 @@ class TestMonochrome1Inversion:
         top_mean = img[: size // 2].mean()  # was bright-intent (pixel value 100)
         bottom_mean = img[size // 2 :].mean()  # was dark-intent (pixel value 4000)
 
-        assert (
-            top_mean > bottom_mean
-        ), f"MONOCHROME1 inversion did not fire: top={top_mean:.0f}, bottom={bottom_mean:.0f}"
+        assert top_mean > bottom_mean, (
+            f"MONOCHROME1 inversion did not fire: top={top_mean:.0f}, bottom={bottom_mean:.0f}"
+        )
         # Tighter check: bright-intent half should saturate near white, dark near black.
         assert top_mean >= 200, f"Bright-intent not bright enough: {top_mean:.0f}"
         assert bottom_mean <= 50, f"Dark-intent not dark enough: {bottom_mean:.0f}"

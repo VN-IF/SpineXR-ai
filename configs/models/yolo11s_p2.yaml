@@ -26,12 +26,18 @@ extends: base/default.yaml
 framework: ultralytics
 
 model:
-    arch: configs/archs/yolo11s-p2.yaml # ← P2: custom architecture (P2/4 + P3/8 + P4/16 + P5/32)
-        # To load COCO pretrain weights for the backbone slice, run once:
-        #   from ultralytics import YOLO
-        #   YOLO("configs/archs/yolo11s-p2.yaml").load("yolo11s.pt")
-        # then point `arch:` at the saved checkpoint. Without the load step
-        # the backbone trains from scratch.
+    arch: configs/archs/yolo11s-p2.yaml # P2/4 + P3/8 + P4/16 + P5/32
+    init_weights: yolo11s.pt # COCO weights, transferred into the custom
+        # architecture by the adapter at fit() time. Measured: 198/198 backbone
+        # tensors transfer (297/593 across the whole net; the P2 head has no
+        # counterpart in stock yolo11s and stays random, which is intended).
+        #
+        # Not optional. A .yaml arch is randomly initialised, so without this
+        # freeze:10 below would pin a RANDOM backbone for all 120 epochs --
+        # about ten GPU-hours producing a number that means nothing, while
+        # looking like a successful run. An earlier version of this file
+        # described the transfer as a manual one-off step and nothing
+        # performed it, which reads as though it were handled.
 
 train:
     epochs: 120 # ← P2: tighter than 150 — YOLO11s baseline already peaked at ep5.

@@ -71,9 +71,7 @@ class TestUpsertEmbedding:
         # values is a list (not a numpy array) — Pinecone-client rejects
         # numpy scalar floats in some versions.
         assert isinstance(v["values"], list)
-        assert v["values"] == [
-            pytest_approx_equal_float(x) for x in [0.1, 0.2, 0.3, 0.4]
-        ]
+        assert v["values"] == [pytest_approx_equal_float(x) for x in [0.1, 0.2, 0.3, 0.4]]
 
     def test_metadata_contains_all_required_fields(self):
         # AI-11 spec: metadata must include run_id, s3_key, upload_id,
@@ -99,9 +97,7 @@ class TestUpsertEmbedding:
         # The extractor returns numpy, but allow plain list for test fixtures
         # and future flexibility. Must end up as list[float] either way.
         index = MagicMock()
-        upsert_embedding(
-            index, **_example_kwargs(vector=[0.5, 0.6])
-        )
+        upsert_embedding(index, **_example_kwargs(vector=[0.5, 0.6]))
         v = index.upsert.call_args.kwargs["vectors"][0]
         assert v["values"] == [0.5, 0.6]
 
