@@ -1,17 +1,17 @@
-"""Qualitative overlays.
+"""Qualitative overlays and aggregate charts.
 
 The overlays draw ground truth and predictions onto real X-rays, which makes
 them the most useful analysis artefact in a medical imaging project AND the
 one file type that must never reach git: the dataset is under the PhysioNet
 Restricted Health Data License.
 
-The invariant is enforced here, where the pixels are written, rather than by
-a test asserting that some PNG elsewhere "did not come from patient data" —
-a claim no test can actually verify, and whose passing tick would only stop
+The invariant is enforced here, where the pixels are written, rather than by a
+test asserting that some PNG elsewhere "did not come from patient data" — a
+claim no test can actually verify, and whose passing tick would only stop
 people thinking about a licence breach that git would remember forever.
 
-Aggregate charts (confusion matrix, per-class AP) arrive in PR 2 and go to
-plots/, which is git-tracked precisely because it never contains pixels.
+Aggregate charts go the other way: they are the only images allowed into git,
+and a matching guard keeps them in plots/.
 """
 
 import random
@@ -22,10 +22,20 @@ import cv2
 from spinexr.constants import CLASS_NAMES
 
 QUALITATIVE_DIRNAME = "qualitative"
+PLOTS_DIRNAME = "plots"
+
+# matplotlib stamps a Software tag into PNG metadata by default, so redrawing
+# unchanged data yields a different file and git gains a new binary blob for an
+# identical-looking image. Suppressing it makes a redraw a no-op in the index.
+_DETERMINISTIC = {"Software": None}
 
 
 class QualitativeDestinationError(ValueError):
     """Raised when an overlay would be written outside a qualitative/ directory."""
+
+
+class PlotDestinationError(ValueError):
+    """Raised when a chart would be written outside a plots/ directory."""
 
 
 def _assert_qualitative(output_dir: Path) -> None:
@@ -34,6 +44,15 @@ def _assert_qualitative(output_dir: Path) -> None:
             f"Refusing to write patient-pixel overlays to {output_dir}. They may "
             f"only go into a directory named {QUALITATIVE_DIRNAME!r}, which is "
             "gitignored. plots/ is git-tracked and is for aggregate charts only."
+        )
+
+
+def _assert_plots(output_dir: Path) -> None:
+    if Path(output_dir).name != PLOTS_DIRNAME:
+        raise PlotDestinationError(
+            f"Refusing to write charts to {output_dir}. Aggregate charts belong in "
+            f"a directory named {PLOTS_DIRNAME!r}, which is git-tracked; anything "
+            "containing patient pixels belongs in qualitative/."
         )
 
 
@@ -128,3 +147,119 @@ def save_qualitative_samples(
         saved.append(out)
 
     return saved
+
+
+# ---------------------------------------------------------------------------
+# Aggregate charts — the only images that may enter git.
+#
+# The convergence chart exists because the design spec sent loss and val curves
+# to Weights & Biases, and W&B is not wired here: PR 1 removed the only wandb
+# import along with src/spinexr/training/. Rather than add an external service
+# and an account requirement for a five-person team working on restricted data,
+# the curve is drawn from train_metrics.jsonl, which already holds the numbers.
+# ---------------------------------------------------------------------------
+
+
+def _pyplot():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    return plt
+
+
+def _save(fig, path: Path) -> Path:
+    fig.savefig(path, dpi=110, bbox_inches="tight", metadata=_DETERMINISTIC)
+    return path
+
+
+def _confusion_chart(plt, metrics: dict, out: Path) -> Path | None:
+    confusion = metrics.get("confusion")
+    if not confusion:
+        return None
+    axes, matrix = confusion["axes"], confusion["matrix"]
+
+    fig, ax = plt.subplots(figsize=(1.1 * len(axes) + 2, 1.0 * len(axes) + 1.5))
+    ax.imshow([[float(v) for v in row] for row in matrix], cmap="Blues")
+    ax.set_xticks(range(len(axes)), axes, rotation=45, ha="right", fontsize=7)
+    ax.set_yticks(range(len(axes)), axes, fontsize=7)
+    ax.set_xlabel("predicted")
+    ax.set_ylabel("ground truth")
+    ax.set_title(f"Confusion @ conf={confusion.get('conf', '?')}", fontsize=9)
+    for i, row in enumerate(matrix):
+        for j, value in enumerate(row):
+            ax.text(j, i, str(value), ha="center", va="center", fontsize=7)
+    result = _save(fig, out / "confusion_matrix.png")
+    plt.close(fig)
+    return result
+
+
+def _per_class_chart(plt, metrics: dict, out: Path) -> Path | None:
+    per_class = metrics.get("per_class")
+    if not per_class:
+        return None
+    # Ordered by support, so the eye reads the imbalance and the scores at the
+    # same time. The head class carrying global mAP alone is the story here.
+    items = sorted(per_class.items(), key=lambda kv: -kv[1].get("gt_count", 0))
+    names = [n for n, _ in items]
+    values = [row.get("ap50", 0.0) for _, row in items]
+    counts = [row.get("gt_count", 0) for _, row in items]
+
+    fig, ax = plt.subplots(figsize=(7, 0.45 * len(names) + 1.5))
+    ax.barh(range(len(names)), values, color="#4878a8")
+    labels = [f"{n}  (n={c})" for n, c in zip(names, counts, strict=True)]
+    ax.set_yticks(range(len(names)), labels, fontsize=8)
+    ax.invert_yaxis()
+    ax.set_xlabel("AP@0.5")
+    ax.set_title("Per-class AP@0.5, ordered by support", fontsize=9)
+    result = _save(fig, out / "per_class_ap50.png")
+    plt.close(fig)
+    return result
+
+
+def _convergence_chart(plt, train_metrics: list[dict], out: Path) -> Path | None:
+    if not train_metrics:
+        return None
+    epochs = [e.get("epoch", i) for i, e in enumerate(train_metrics)]
+    val = [e.get("val_map50", 0.0) for e in train_metrics]
+
+    fig, ax = plt.subplots(figsize=(7, 3.2))
+    ax.plot(epochs, val, marker="o", markersize=3, color="#4878a8", label="val mAP@0.5")
+    ax.set_xlabel("epoch")
+    ax.set_ylabel("val mAP@0.5 (framework's own)")
+
+    loss_names = sorted({k for e in train_metrics for k in (e.get("losses") or {})})
+    if loss_names:
+        twin = ax.twinx()
+        for name in loss_names:
+            series = [(e.get("losses") or {}).get(name, float("nan")) for e in train_metrics]
+            twin.plot(epochs, series, linewidth=1, alpha=0.6, label=name)
+        twin.set_ylabel("loss")
+        twin.legend(fontsize=7, loc="upper right")
+
+    ax.legend(fontsize=7, loc="upper left")
+    ax.set_title("Convergence — diagnosis only, never a citable number", fontsize=9)
+    result = _save(fig, out / "convergence.png")
+    plt.close(fig)
+    return result
+
+
+def save_aggregate_plots(output_dir: Path, metrics: dict, train_metrics: list[dict]) -> list[Path]:
+    """Write the run's aggregate charts. Returns what was actually drawn.
+
+    Charts are skipped rather than faked when their input is missing. A failed
+    run still gets a REPORT.md that links here, and a chart showing zeros for
+    data that was never measured is a worse lie than an absent one.
+    """
+    _assert_plots(output_dir)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    plt = _pyplot()
+
+    drawn = [
+        _confusion_chart(plt, metrics, output_dir),
+        _per_class_chart(plt, metrics, output_dir),
+        _convergence_chart(plt, train_metrics, output_dir),
+    ]
+    return [p for p in drawn if p is not None]
