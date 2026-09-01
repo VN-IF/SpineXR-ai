@@ -134,11 +134,17 @@ def _c5_variance(metrics: dict, manifest: dict, peers: list[tuple[dict, dict]]) 
     if mine is None:
         return []
 
-    baseline_scores = [
-        (m.get("global") or {}).get("map50")
-        for p, m in peers
-        if p.get("experiment") == baseline_name and (m.get("global") or {}).get("map50") is not None
-    ]
+    # Grouped by SEED, not by run. Two runs of one seed differ only by
+    # nondeterminism, so treating them as two samples produces a near-zero
+    # spread -- which would wave through exactly the deltas this rule exists
+    # to catch.
+    by_seed: dict[object, list[float]] = {}
+    for p, m in peers:
+        score = (m.get("global") or {}).get("map50")
+        if p.get("experiment") == baseline_name and score is not None:
+            by_seed.setdefault(p.get("seed"), []).append(score)
+    baseline_scores = [statistics.fmean(v) for v in by_seed.values()]
+
     if len(baseline_scores) < 2:
         return [
             Verdict(
@@ -256,7 +262,7 @@ def _confusion_table(metrics: dict) -> str:
             )
         return "_Not computed._"
     axes, matrix = confusion["axes"], confusion["matrix"]
-    head = "| actual \ predicted | " + " | ".join(axes) + " |"
+    head = r"| actual \ predicted | " + " | ".join(axes) + " |"
     sep = "|---" * (len(axes) + 1) + "|"
     rows = [
         f"| **{axes[i]}** | " + " | ".join(str(v) for v in matrix[i]) + " |"
