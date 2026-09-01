@@ -29,6 +29,13 @@ from pathlib import Path
 # outside.
 STALE_AFTER_SECONDS = 12 * 60 * 60
 
+# Runs whose id carries this marker are wiring checks, not measurements.
+# E000_smoke's own header says never to cite its numbers, and
+# experiments/.gitignore already keeps them out of the record; a leaderboard
+# that ranks one, or a critique rule that treats one as a baseline seed, would
+# be reading a number the project has declared meaningless.
+SMOKE_MARKER = "__smoke__"
+
 PUBLISHED_BASELINE = {
     "name": "Sparse R-CNN (ResNet-50)",
     "map50": 0.3315,
@@ -36,11 +43,15 @@ PUBLISHED_BASELINE = {
 }
 
 
-def scan_runs(root: Path) -> list[dict]:
+def scan_runs(root: Path, include_smoke: bool = False) -> list[dict]:
     """Every run directory holding a manifest, paired with its eval metrics.
 
     A run without metrics is kept, not dropped: a failed or not-yet-evaluated
     run still belongs in the record.
+
+    Smoke runs are excluded by default — they verify wiring and their
+    numbers are explicitly not citable, so they must not be ranked and must
+    not become a baseline seed for the significance rule.
     """
     runs_root = Path(root) / "runs"
     if not runs_root.is_dir():
@@ -50,6 +61,8 @@ def scan_runs(root: Path) -> list[dict]:
     for directory in sorted(runs_root.iterdir()):
         manifest_path = directory / "manifest.json"
         if not manifest_path.is_file():
+            continue
+        if not include_smoke and SMOKE_MARKER in directory.name:
             continue
         try:
             manifest = json.loads(manifest_path.read_text())

@@ -215,3 +215,31 @@ class TestSpreadIsAcrossSeedsNotRuns:
         text = render_leaderboard(scan_runs(tmp_dir))
 
         assert "| 2 |" in text and "±" in text
+
+
+class TestSmokeRunsAreNotResults:
+    """A smoke run verifies wiring; its own config says never to cite it.
+
+    Found on real data: the leaderboard ranked `smoke` at 0.000, and the same
+    run would have been available to the significance rule as a baseline seed.
+    experiments/.gitignore already keeps these out of the record; the table has
+    to agree with that, or the two disagree about what counts as a result.
+    """
+
+    def test_smoke_runs_are_excluded_by_default(self, tmp_dir):
+        _make_run(tmp_dir, "20260901-1520__smoke__abc1234", experiment="smoke", map50=0.0)
+        _make_run(tmp_dir, "20260901-1600__real__abc1234", experiment="real", map50=0.30)
+
+        runs = scan_runs(tmp_dir)
+
+        assert [r["manifest"]["experiment"] for r in runs] == ["real"]
+
+    def test_they_can_be_asked_for_explicitly(self, tmp_dir):
+        _make_run(tmp_dir, "20260901-1520__smoke__abc1234", experiment="smoke", map50=0.0)
+
+        assert len(scan_runs(tmp_dir, include_smoke=True)) == 1
+
+    def test_a_smoke_run_never_reaches_the_table(self, tmp_dir):
+        _make_run(tmp_dir, "20260901-1520__smoke__abc1234", experiment="smoke", map50=0.0)
+
+        assert "smoke" not in render_leaderboard(scan_runs(tmp_dir))
