@@ -90,3 +90,23 @@ class TestEval:
 
         assert result.returncode != 0
         assert "nonexistent-run-id" in (result.stdout + result.stderr)
+
+
+class TestReportAndLeaderboardCommands:
+    def test_report_refuses_an_unknown_run(self):
+        result = _run_cli("report", "--run", "no-such-run")
+
+        assert result.returncode != 0
+        assert "no-such-run" in (result.stdout + result.stderr)
+
+    def test_leaderboard_writes_the_file(self):
+        result = _run_cli("leaderboard")
+
+        assert result.returncode == 0, result.stderr
+        assert (REPO / "experiments" / "LEADERBOARD.md").exists()
+
+    def test_the_four_commands_are_registered(self):
+        result = _run_cli("--help")
+
+        for command in ("run", "eval", "report", "leaderboard"):
+            assert command in result.stdout

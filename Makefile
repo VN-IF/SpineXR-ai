@@ -1,5 +1,5 @@
 .PHONY: setup venv lint test data preflight sanity eval clean clean-venv reset help \
-       exp leaderboard \
+       exp eval report leaderboard \
        docker-build docker-train docker-test \
        deploy-staging deploy-prod serve-local smoke-test index-training-staging index-training-prod
 
@@ -89,6 +89,17 @@ eval: ## Evaluate a finished run — REQUIRES RUN=<run_id> (override SPLIT=test)
 		exit 2; \
 	fi
 	$(PYTHON) scripts/experiment.py eval --run $(RUN) --split $(or $(SPLIT),val)
+
+report: ## Regenerate a run's charts + REPORT.md — REQUIRES RUN=<run_id>
+	@if [ -z "$(RUN)" ]; then \
+		echo "❌ RUN= is required. Finished runs:"; \
+		ls -1t experiments/runs 2>/dev/null | head -10 | sed "s/^/   /"; \
+		exit 2; \
+	fi
+	$(PYTHON) scripts/experiment.py report --run $(RUN)
+
+leaderboard: ## Regenerate experiments/LEADERBOARD.md from every run's manifest
+	$(PYTHON) scripts/experiment.py leaderboard
 
 preflight: ## Automated config + GPU smoke checks (CPU tests always run, GPU tests auto-skip)
 	$(PYTHON) -m pytest tests/test_pipeline_preflight.py -v

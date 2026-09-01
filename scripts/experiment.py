@@ -4,11 +4,18 @@
     python scripts/experiment.py run --config configs/experiments/E001_....yaml
     python scripts/experiment.py run --config ... --seed 43
     python scripts/experiment.py run --config ... --dry-run
+    python scripts/experiment.py run --resume <run_id>
     python scripts/experiment.py eval --run <run_id> --split val
+    python scripts/experiment.py report --run <run_id>
+    python scripts/experiment.py leaderboard
 
-Four commands are planned in total; `report` and `leaderboard` arrive in
-PR 2. There is no `compare` or `list`: at this scale `ls experiments/runs/`
-and the leaderboard already answer both.
+Four commands, deliberately. There is no `compare` or `list`: at this scale
+`ls experiments/runs/` and the leaderboard already answer both, and eight
+subcommands for sixty runs is furniture.
+
+`eval` regenerates the charts and REPORT.md as it goes. Leaving that to a
+second command people must remember is how a run ends up with numbers nobody
+ever reads.
 """
 
 import json
@@ -23,6 +30,9 @@ from spinexr.experiments.adapters import get_adapter
 from spinexr.experiments.coco import get_or_build
 from spinexr.experiments.config import ConfigError, resolve_config
 from spinexr.experiments.evaluate import evaluate_predictions, write_metrics
+from spinexr.experiments.leaderboard import scan_runs, write_leaderboard
+from spinexr.experiments.plots import save_aggregate_plots
+from spinexr.experiments.report import write_report
 from spinexr.experiments.run import (
     RunDir,
     assert_resumable,
@@ -182,10 +192,73 @@ def evaluate_cmd(
         manifest = json.loads(run_dir.manifest_path.read_text())
         update_manifest(run_dir, test_eval_count=manifest.get("test_eval_count", 0) + 1)
 
+    # Charts and the report come with the evaluation. Making them a second
+    # command people must remember is how a run ends up with numbers nobody
+    # ever reads.
+    _refresh_record(run_dir)
+
     metrics_global = metrics["global"]
     typer.echo(
         f"mAP@0.5 {metrics_global['map50']:.4f}   mAP@0.5:0.95 {metrics_global['map50_95']:.4f}"
     )
+    typer.echo(f"Report: {run_dir.report_path}")
+
+
+def _peers(run_id: str) -> list[tuple[dict, dict]]:
+    """Every other run, as (manifest, metrics), for the rules that need context.
+
+    C1 needs to know whether anyone was measured on different data, C5 needs
+    the baseline's seeds, and C6 needs the experiment's total test spend. None
+    of those can be answered from one run alone.
+    """
+    return [
+        (r["manifest"], r["metrics"])
+        for r in scan_runs(EXPERIMENTS_DIR)
+        if r["path"].name != run_id
+    ]
+
+
+def _refresh_record(run_dir: RunDir) -> None:
+    """Redraw the charts and regenerate REPORT.md for a run.
+
+    Both are derived, so both are safe to overwrite. NOTES.md is not touched.
+    """
+    import json as _json
+
+    metrics_path = run_dir.eval_dir / "val_metrics.json"
+    metrics = _json.loads(metrics_path.read_text()) if metrics_path.exists() else {}
+
+    train_metrics = []
+    if run_dir.train_metrics_path.exists():
+        train_metrics = [
+            _json.loads(line)
+            for line in run_dir.train_metrics_path.read_text().splitlines()
+            if line.strip()
+        ]
+
+    save_aggregate_plots(run_dir.plots_dir, metrics, train_metrics)
+    write_report(run_dir, peers=_peers(run_dir.path.name))
+
+
+@app.command()
+def report(
+    run_id: str = typer.Option(..., "--run", help="Run id under experiments/runs/."),
+) -> None:
+    """Regenerate a run's charts and REPORT.md. Never touches NOTES.md."""
+    try:
+        run_dir = open_run(run_id, root=EXPERIMENTS_DIR)
+    except FileNotFoundError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+
+    _refresh_record(run_dir)
+    typer.echo(f"Wrote {run_dir.report_path}")
+
+
+@app.command()
+def leaderboard() -> None:
+    """Regenerate LEADERBOARD.md from every run's manifest."""
+    typer.echo(f"Wrote {write_leaderboard(EXPERIMENTS_DIR)}")
 
 
 if __name__ == "__main__":
