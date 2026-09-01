@@ -86,6 +86,108 @@ def _per_class(coco_eval, coco_gt: COCO, categories: list[dict]) -> dict[str, di
     return out
 
 
+# Threshold for the diagnostics below. NOT the protocol's 0.001: at eval-grade
+# confidence every image carries hundreds of near-zero boxes, the matrix fills
+# with noise and stops being readable. This is a legibility choice about a
+# diagnostic and changes no reported metric -- exactly as conf=0.25 is for the
+# qualitative overlays.
+CONFUSION_CONF = 0.25
+MATCH_IOU = 0.5
+AREA_SMALL, AREA_MEDIUM = 32**2, 96**2
+
+
+def _iou(a: list[float], b: list[float]) -> float:
+    """IoU of two COCO xywh boxes."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    x1, y1 = max(ax, bx), max(ay, by)
+    x2, y2 = min(ax + aw, bx + bw), min(ay + ah, by + bh)
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _area_bucket(area: float) -> str:
+    if area < AREA_SMALL:
+        return "small"
+    return "medium" if area < AREA_MEDIUM else "large"
+
+
+def _analyse_errors(coco_gt: COCO, predictions: list[dict], categories: list[dict]) -> dict:
+    """Confusion matrix, missed boxes by size, and per-class P/R at the
+    operating threshold.
+
+    These three answer the question that decides what to build next. Rare-class
+    ground truth in the background column means the detector never found it.
+    In another lesion's column means it was found and misnamed. Those need
+    different fixes.
+
+    Matching is deliberately CLASS-AGNOSTIC: a prediction claims the
+    best-overlapping unclaimed box regardless of label, which is the only way
+    the matrix can distinguish "misnamed" from "missed". Greedy by descending
+    score, each ground-truth box claimed at most once.
+    """
+    index = {c["id"]: i for i, c in enumerate(sorted(categories, key=lambda c: c["id"]))}
+    names = [c["name"] for c in sorted(categories, key=lambda c: c["id"])]
+    n = len(names)
+    bg = n  # background is the last row and column
+
+    matrix = [[0] * (n + 1) for _ in range(n + 1)]
+    fn_by_area = {name: {"small": 0, "medium": 0, "large": 0} for name in names}
+
+    gt_by_image: dict[int, list[dict]] = {}
+    for ann in coco_gt.dataset["annotations"]:
+        gt_by_image.setdefault(ann["image_id"], []).append(ann)
+
+    pred_by_image: dict[int, list[dict]] = {}
+    for pred in predictions:
+        if pred["score"] >= CONFUSION_CONF:
+            pred_by_image.setdefault(pred["image_id"], []).append(pred)
+
+    for image_id in set(gt_by_image) | set(pred_by_image):
+        gts = gt_by_image.get(image_id, [])
+        preds = sorted(pred_by_image.get(image_id, []), key=lambda p: -p["score"])
+        claimed: set[int] = set()
+
+        for pred in preds:
+            best, best_iou = None, MATCH_IOU
+            for i, gt in enumerate(gts):
+                if i in claimed:
+                    continue
+                overlap = _iou(gt["bbox"], pred["bbox"])
+                if overlap >= best_iou:
+                    best, best_iou = i, overlap
+            if best is None:
+                matrix[bg][index[pred["category_id"]]] += 1
+            else:
+                claimed.add(best)
+                matrix[index[gts[best]["category_id"]]][index[pred["category_id"]]] += 1
+
+        for i, gt in enumerate(gts):
+            if i in claimed:
+                continue
+            row = index[gt["category_id"]]
+            matrix[row][bg] += 1
+            area = gt.get("area") or (gt["bbox"][2] * gt["bbox"][3])
+            fn_by_area[names[row]][_area_bucket(area)] += 1
+
+    pr: dict[str, dict[str, float]] = {}
+    for i, name in enumerate(names):
+        tp = matrix[i][i]
+        fp = sum(matrix[r][i] for r in range(n + 1)) - tp
+        fn = sum(matrix[i][c] for c in range(n + 1)) - tp
+        pr[name] = {
+            "precision": tp / (tp + fp) if tp + fp else 0.0,
+            "recall": tp / (tp + fn) if tp + fn else 0.0,
+        }
+
+    return {
+        "confusion": {"axes": [*names, "background"], "matrix": matrix, "conf": CONFUSION_CONF},
+        "fn_by_area": fn_by_area,
+        "pr": pr,
+    }
+
+
 def evaluate_predictions(gt_path: Path, pred_path: Path, split: str) -> dict:
     """Score `pred_path` against `gt_path` and return a stable metrics dict."""
     predictions = json.loads(Path(pred_path).read_text())
@@ -114,12 +216,21 @@ def evaluate_predictions(gt_path: Path, pred_path: Path, split: str) -> dict:
                 for c in categories
             }
 
+    # Error analysis runs on the unfiltered-by-AP view: it needs every
+    # prediction above the operating threshold, matched class-agnostically,
+    # which is a different question from average precision.
+    errors = _analyse_errors(coco_gt, predictions, categories)
+    for name, row in per_class.items():
+        row.update(errors["pr"].get(name, {"precision": 0.0, "recall": 0.0}))
+
     return {
         "schema_version": SCHEMA_VERSION,
         "protocol_version": PROTOCOL_VERSION,
         "split": split,
         "global": global_metrics,
         "per_class": per_class,
+        "confusion": errors["confusion"],
+        "fn_by_area": errors["fn_by_area"],
     }
 
 
