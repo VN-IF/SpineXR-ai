@@ -19,11 +19,17 @@ valuable to bake into an image: the dataset, and the run directories.
 Usage:
     modal run src/modal_app/train.py::upload_dataset      # once, ~2.3 GB
     modal run src/modal_app/train.py::train --config configs/experiments/E000_smoke.yaml
+    modal deploy src/modal_app/train.py                   # needed once for `launch`
+    modal run src/modal_app/train.py::launch --config configs/experiments/E001_....yaml
     modal run src/modal_app/train.py::download_runs       # pull results back for git
 
-Cost note: the free tier is $30/month, roughly 50 T4-hours. A full 120-epoch
-E001 is an estimated 10-12 of those, so check `modal app list` and stop
-anything you are not watching.
+`train` streams logs but dies with the client; `launch` survives it. Use
+`train` for smoke runs, `launch` for anything measured in hours.
+
+Cost note: $30/month of credits, roughly 50 T4-hours -- but only with a
+payment method on the account; without one the usable balance is $1. A full
+120-epoch E001 is an estimated 10-12 of those hours, so check `modal app
+list` and stop anything you are not watching.
 """
 
 from __future__ import annotations
@@ -119,7 +125,11 @@ TRAIN_TIMEOUT_S = 24 * 60 * 60
     timeout=TRAIN_TIMEOUT_S,
 )
 def run_experiment(
-    config_rel: str, seed: int | None = None, git: tuple[str, bool] | None = None
+    config_rel: str = "",
+    seed: int | None = None,
+    git: tuple[str, bool] | None = None,
+    resume: str | None = None,
+    allow_commit_change: bool = False,
 ) -> str:
     """Run one experiment inside the container and return its run id.
 
@@ -144,9 +154,18 @@ def run_experiment(
 
     before = _existing_run_ids()
 
-    cmd = ["python", "scripts/experiment.py", "run", "--config", config_rel]
-    if seed is not None:
-        cmd += ["--seed", str(seed)]
+    if resume:
+        # --resume carries the run id, so no config is resolved and no new
+        # directory appears; the before/after diff below would find nothing.
+        # The CLI refuses a resume without a checkpoint or at a different
+        # commit, so the checking lives there rather than being repeated here.
+        cmd = ["python", "scripts/experiment.py", "run", "--resume", resume]
+        if allow_commit_change:
+            cmd += ["--allow-commit-change"]
+    else:
+        cmd = ["python", "scripts/experiment.py", "run", "--config", config_rel]
+        if seed is not None:
+            cmd += ["--seed", str(seed)]
 
     result = subprocess.run(cmd, cwd="/workspace", check=False)
 
@@ -154,8 +173,7 @@ def run_experiment(
     # and losing that is losing the measurement.
     experiments_volume.commit()
 
-    new = _existing_run_ids() - before
-    run_id = sorted(new)[-1] if new else ""
+    run_id = resume if resume else _newest(_existing_run_ids() - before)
 
     if result.returncode != 0:
         raise RuntimeError(f"experiment.py exited {result.returncode} (run_id={run_id or 'none'})")
@@ -183,6 +201,10 @@ def run_eval(run_id: str, split: str = "val") -> str:
 def _existing_run_ids() -> set[str]:
     runs = Path(EXPERIMENTS_MOUNT) / "runs"
     return {p.name for p in runs.iterdir() if p.is_dir()} if runs.is_dir() else set()
+
+
+def _newest(run_ids: set[str]) -> str:
+    return sorted(run_ids)[-1] if run_ids else ""
 
 
 @app.function(image=train_image, timeout=600)
@@ -258,10 +280,70 @@ def check(config: str = "configs/experiments/E000_smoke.yaml") -> None:
 
 @app.local_entrypoint()
 def train(config: str, seed: int = -1) -> None:
-    """Train one experiment on a T4. Logs stream back to this terminal."""
+    """Train on a T4 with logs streaming to this terminal. SHORT RUNS ONLY.
+
+    `modal run` wraps this in an EPHEMERAL app, which Modal tears down when
+    the client exits -- taking the training container with it. `--detach` is
+    documented to prevent exactly that, and did not: E001 was killed at epoch
+    36 of 120 when the local shell was torn down, three hours in, with no
+    error on either side.
+
+    So this is for smoke runs and capacity probes, where watching the output
+    is the point and the whole thing fits in one sitting. For anything longer,
+    use `launch`.
+    """
     run_id = run_experiment.remote(config, None if seed < 0 else seed, _local_git())
     print(f"\nrun_id: {run_id}")
     print(f"Next:  modal run src/modal_app/train.py::evaluate --run-id {run_id}")
+
+
+@app.local_entrypoint()
+def launch(
+    config: str = "", seed: int = -1, resume: str = "", allow_commit_change: bool = False
+) -> None:
+    """Start a run on the DEPLOYED app and exit. Nothing local stays alive.
+
+    Requires `modal deploy src/modal_app/train.py` first, and that is the
+    entire difference: a deployed app is not owned by any client, so a call
+    spawned against it outlives this process unconditionally. The laptop can
+    sleep and the session can end. No flag has to be honoured for that to
+    hold -- which is the property `--detach` failed to provide.
+
+    Nothing is streamed back. Progress lives on the volume:
+
+        modal volume get spinexr-experiments runs/<run_id>/train_metrics.jsonl -
+
+    Pass --resume <run_id> to continue an interrupted run instead of starting
+    one. The CLI refuses that unless a checkpoint exists and the commit still
+    matches, so a resume cannot quietly become a restart.
+
+    --allow-commit-change forwards the CLI's escape hatch, for the case where
+    the moved commit touched only the launcher and not the training path. It
+    is a claim about what changed, so check `git diff` before making it.
+    """
+    if not (config or resume):
+        raise SystemExit("give --config to start a run, or --resume <run_id> to continue one")
+
+    fn = modal.Function.from_name("spinexr-train", "run_experiment")
+    call = fn.spawn(
+        config_rel=config,
+        seed=None if seed < 0 else seed,
+        git=_local_git(),
+        resume=resume or None,
+        allow_commit_change=allow_commit_change,
+    )
+    print(f"call_id: {call.object_id}")
+    print(f"Status:  modal run src/modal_app/train.py::status --call-id {call.object_id}")
+
+
+@app.local_entrypoint()
+def status(call_id: str) -> None:
+    """Report whether a launched call is still running, without waiting on it."""
+    call = modal.FunctionCall.from_id(call_id)
+    try:
+        print(f"finished — run_id: {call.get(timeout=0)}")
+    except TimeoutError:
+        print("still running")
 
 
 @app.local_entrypoint()
