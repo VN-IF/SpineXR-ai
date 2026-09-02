@@ -7,7 +7,11 @@ table restated as a sentence.
 
 import pytest
 
-from spinexr.experiments.report import MIN_EPOCHS_FOR_CONVERGENCE_RULES, critique
+from spinexr.experiments.report import (
+    MIN_EPOCHS_FOR_CONVERGENCE_RULES,
+    critique,
+    render_report,
+)
 
 RULE_NAMES_EXPECTED = ["C1", "C2", "C3", "C4", "C5", "C6"]
 
@@ -42,6 +46,23 @@ def _metrics(map50=0.30, classes=None, confusion=None):
 
 def _epochs(values):
     return [{"epoch": i, "val_map50": v, "losses": {}} for i, v in enumerate(values)]
+
+
+def _diverging_curve():
+    """mAP50 climbs to a peak at the last epoch; mAP50-95 peaks at the first.
+
+    This is E001's shape, not a contrivance: its best val_map50 was the final
+    epoch while best.pt came from epoch 31.
+    """
+    pairs = [(0.1, 0.09)] + [(0.2, 0.05)] * 8 + [(0.9, 0.04)]
+    return [
+        {"epoch": i, "val_map50": a, "val_map50_95": b, "losses": {}}
+        for i, (a, b) in enumerate(pairs)
+    ]
+
+
+def _messages(verdicts, rule):
+    return [v.message for v in verdicts if v.rule == rule]
 
 
 def _levels(verdicts, rule):
@@ -130,6 +151,37 @@ class TestC3AndC4Convergence:
 
         assert _levels(v, "C4") == ["WARN"]
 
+    def test_c4_is_silent_when_the_selection_metric_peaked_early(self):
+        """mAP50 peaking last is not "best epoch is last" if mAP50-95 -- the
+        metric ultralytics ranks checkpoints by -- peaked at the start."""
+        v = critique(_metrics(), _manifest(), _diverging_curve(), peers=[])
+
+        assert _levels(v, "C4") == []
+
+    def test_c3_judges_the_selection_metric_not_map50(self):
+        """The other half of the same curve: an early peak in mAP50-95 is an
+        early peak, however healthy mAP50 looks at the end."""
+        v = critique(_metrics(), _manifest(), _diverging_curve(), peers=[])
+
+        assert _levels(v, "C3") == ["WARN"]
+
+    def test_falls_back_to_map50_when_the_run_predates_map50_95(self):
+        """Runs recorded before that field existed must still be judged."""
+        v = critique(_metrics(), _manifest(), _epochs([0.1 * i for i in range(20)]), peers=[])
+
+        assert _levels(v, "C4") == ["WARN"]
+
+    def test_c4_admits_when_it_judged_by_the_fallback_metric(self):
+        """On a run with no val_map50_95, C4 cannot know whether the last
+        epoch produced the evaluated weights, so it must not imply it does.
+
+        E001 is exactly this case: C4 announced "the run had not converged"
+        while best.pt held epoch 31 of 101.
+        """
+        v = critique(_metrics(), _manifest(), _epochs([0.1 * i for i in range(20)]), peers=[])
+
+        assert "val_map50_95" in _messages(v, "C4")[0]
+
     def test_neither_fires_on_a_healthy_curve(self):
         curve = _epochs([0.1, 0.2, 0.3, 0.5, 0.8, 0.9, 0.85, 0.86, 0.84, 0.83])
 
@@ -149,6 +201,30 @@ class TestC3AndC4Convergence:
         v = critique(_metrics(), _manifest(), [], peers=[])
 
         assert _levels(v, "C3") == [] and _levels(v, "C4") == []
+
+
+class TestConvergenceSection:
+    """The Convergence section must name the epoch that produced the weights.
+
+    On E001 it named epoch 100 -- the best val_map50 -- while best.pt carried
+    epoch 31. The section and the evaluated checkpoint disagreed by 69 epochs,
+    and nothing in the report said so.
+    """
+
+    def _render(self, curve):
+        return render_report(
+            manifest=_manifest(),
+            metrics=_metrics(),
+            train_metrics=curve,
+            verdicts=[],
+            experiment_yaml="meta: {name: m}",
+        )
+
+    def test_names_the_epoch_chosen_by_the_selection_metric(self):
+        assert "Best epoch **0** of 10" in self._render(_diverging_curve())
+
+    def test_says_which_metric_chose_it(self):
+        assert "val_map50_95" in self._render(_diverging_curve())
 
 
 class TestC5Variance:

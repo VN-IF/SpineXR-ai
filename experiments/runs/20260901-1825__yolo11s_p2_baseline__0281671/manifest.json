@@ -1,0 +1,31 @@
+{
+  "baseline": null,
+  "duration_s": 19903,
+  "env": {
+    "cuda": "13.0",
+    "gpu": "Tesla T4",
+    "numpy": "1.26.4",
+    "pycocotools": "2.0.11",
+    "python": "3.11.12",
+    "torch": "2.13.0",
+    "ultralytics": "8.4.38"
+  },
+  "experiment": "yolo11s_p2_baseline",
+  "finished_at": "2026-09-02T12:58:08.781776+00:00",
+  "framework": "ultralytics",
+  "git_commit": "0281671",
+  "git_dirty": false,
+  "preprocessing": null,
+  "protocol_version": 1,
+  "resumed_at": "2026-09-02T07:26:25.322470+00:00",
+  "run_id": "20260901-1825__yolo11s_p2_baseline__0281671",
+  "seed": 42,
+  "splits_sha256": {
+    "test": "aa6c75ffe8c9fb4509aaf3a70d58e9c8466b3775358fad12f6bcd2da230faf09",
+    "train": "40bd463e2340d7a6d18da42dbec13653750768be45ae3294761ed953cfa9c05b",
+    "val": "60e8a3b04df0ee0147ca80fb6796f237596d3e024ac8039613745a26214e503b"
+  },
+  "started_at": "2026-09-01T18:25:07.537643+00:00",
+  "status": "done",
+  "test_eval_count": 0
+}

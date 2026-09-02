@@ -129,6 +129,28 @@ class TestTrainMetricsContract:
         assert entry["epoch"] == 3
         assert entry["val_map50"] == pytest.approx(0.42)
 
+    def test_callback_records_the_metric_that_selects_the_checkpoint(self, tmp_dir):
+        """Ultralytics ranks checkpoints by `fitness`, which is mAP50-95 in 8.4.x.
+
+        Without this field the report cannot name the epoch whose weights were
+        actually evaluated. On E001 the best val_map50 was the final epoch
+        while best.pt carried epoch 31's weights, and the report asserted the
+        former -- a reader would conclude the model was still improving and
+        that the evaluated checkpoint was the last one. Both were wrong.
+        """
+        log = tmp_dir / "train_metrics.jsonl"
+
+        class _Trainer:
+            epoch = 3
+            loss_names = ["box_loss"]
+            tloss = None
+            metrics = {"metrics/mAP50(B)": 0.42, "metrics/mAP50-95(B)": 0.19}
+
+        make_metrics_callback(log)(_Trainer())
+
+        entry = json.loads(log.read_text().splitlines()[0])
+        assert entry["val_map50_95"] == pytest.approx(0.19)
+
     def test_losses_are_recorded_when_present(self, tmp_dir):
         log = tmp_dir / "train_metrics.jsonl"
 

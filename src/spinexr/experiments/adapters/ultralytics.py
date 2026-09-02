@@ -22,6 +22,10 @@ PREDICT_BATCH = 16
 # The one metric key the convergence rules depend on. Named in
 # ultralytics DetMetrics.keys for every detection model.
 MAP50_KEY = "metrics/mAP50(B)"
+# What ultralytics ranks checkpoints by: `fitness` equals mAP50-95 exactly
+# in 8.4.x, so this is the metric that decides which weights become
+# best.pt -- and therefore which epoch the reported figures come from.
+MAP50_95_KEY = "metrics/mAP50-95(B)"
 
 
 def _extract_losses(trainer) -> dict[str, float]:
@@ -101,6 +105,7 @@ def make_metrics_callback(log_path: Path):
             entry = {
                 "epoch": int(getattr(trainer, "epoch", -1)),
                 "val_map50": round(float(metrics.get(MAP50_KEY, 0.0)), 6),
+                "val_map50_95": round(float(metrics.get(MAP50_95_KEY, 0.0)), 6),
                 # Losses are collected separately and cannot fail this entry.
                 # An earlier version built them inline, so when ultralytics
                 # changed tloss to a mapping, `list(tloss)` yielded loss NAMES

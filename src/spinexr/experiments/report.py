@@ -26,6 +26,22 @@ RULE_NAMES = ("C1", "C2", "C3", "C4", "C5", "C6")
 # would trip both and teach nothing.
 MIN_EPOCHS_FOR_CONVERGENCE_RULES = 5
 
+# Which recorded metric decides "best epoch", most authoritative first.
+# mAP50-95 is what ultralytics calls `fitness` and what it ranks checkpoints
+# by, so it names the epoch whose weights were actually evaluated. mAP50 is
+# the fallback for runs recorded before that field existed -- judging them by
+# the wrong metric is still better than refusing to judge them at all.
+SELECTION_METRICS = ("val_map50_95", "val_map50")
+
+
+def selection_metric(train_metrics: list[dict]) -> str:
+    """The best available criterion for `best epoch` in this run's records."""
+    return next(
+        (k for k in SELECTION_METRICS if any(k in e for e in train_metrics)),
+        SELECTION_METRICS[-1],
+    )
+
+
 # Fraction of the schedule under which a peak counts as suspiciously early.
 EARLY_PEAK_FRACTION = 0.2
 
@@ -93,10 +109,53 @@ def _c2_class_collapse(metrics: dict) -> list[Verdict]:
 
 
 def _best_epoch(train_metrics: list[dict]) -> int | None:
-    usable = [e for e in train_metrics if "val_map50" in e]
+    key = selection_metric(train_metrics)
+    usable = [e for e in train_metrics if key in e]
     if len(usable) < MIN_EPOCHS_FOR_CONVERGENCE_RULES:
         return None
-    return max(range(len(usable)), key=lambda i: usable[i]["val_map50"])
+    return _argmax_selection(train_metrics)
+
+
+def _argmax_selection(train_metrics: list[dict]) -> int | None:
+    """Best epoch with no minimum-length gate.
+
+    The report shows this for every run, including a 3-epoch smoke where the
+    convergence RULES must abstain. Two callers, two different questions:
+    "which epoch was best" always has an answer; "is this curve suspicious"
+    does not.
+    """
+    key = selection_metric(train_metrics)
+    usable = [e for e in train_metrics if key in e]
+    return max(range(len(usable)), key=lambda i: usable[i][key]) if usable else None
+
+
+def _convergence_line(train_metrics: list[dict]) -> str:
+    """State the best epoch AND the criterion, because they can disagree.
+
+    E001's best val_map50 was its final epoch while best.pt held epoch 31's
+    weights: ultralytics ranks checkpoints by mAP50-95, not mAP50. The old
+    line named the former and said nothing about which metric it used, so a
+    reader concluded the model was still improving and that the evaluated
+    weights were the last ones. Neither was true.
+    """
+    best = _argmax_selection(train_metrics)
+    if best is None:
+        return "_No epochs recorded._"
+
+    total = len(train_metrics)
+    key = selection_metric(train_metrics)
+    if key == "val_map50_95":
+        note = (
+            "This is the metric the framework ranks checkpoints by, so these are "
+            "the weights the figures above were computed from."
+        )
+    else:
+        note = (
+            "This run predates `val_map50_95`, which is what the framework actually "
+            "ranks checkpoints by, so this is **not** necessarily the epoch that "
+            "produced the evaluated weights."
+        )
+    return f"Best epoch **{best}** of {total}, by `{key}`. {note}"
 
 
 def _c3_c4_convergence(train_metrics: list[dict]) -> list[Verdict]:
@@ -115,12 +174,24 @@ def _c3_c4_convergence(train_metrics: list[dict]) -> list[Verdict]:
             )
         )
     if best == total - 1:
+        # On a run recorded before val_map50_95, "best" is mAP50 while the
+        # framework selected its checkpoint by mAP50-95. The two can disagree
+        # by most of the schedule -- E001's mAP50 peaked at the final epoch
+        # while best.pt held epoch 31 of 101 -- so the rule states its
+        # evidence instead of a conclusion it cannot support.
+        caveat = (
+            ""
+            if selection_metric(train_metrics) == "val_map50_95"
+            else " Judged by `val_map50`: this run has no `val_map50_95`, which is what "
+            "the framework ranks checkpoints by, so the evaluated weights may come from "
+            "a much earlier epoch."
+        )
         out.append(
             Verdict(
                 "WARN",
                 "C4",
                 f"Best epoch is the last one ({best}). The run had not converged; "
-                "a longer schedule would probably still be improving.",
+                f"a longer schedule would probably still be improving.{caveat}",
             )
         )
     return out
@@ -312,11 +383,6 @@ def render_report(
             "measurement of the hardware envelope.\n"
         )
 
-    epochs = len(train_metrics)
-    best = (
-        max(range(epochs), key=lambda i: train_metrics[i].get("val_map50", 0)) if epochs else None
-    )
-
     return f"""# {manifest.get("experiment", "?")} — `{manifest.get("run_id", "?")}`
 
 **Status:** {status} · **Protocol:** v{manifest.get("protocol_version", "?")} · \
@@ -362,7 +428,7 @@ Every number here comes from `evaluate.py` via pycocotools. The `val_map50` in
 
 ## 5. Convergence
 
-{f"Best epoch **{best}** of {epochs}." if best is not None else "_No epochs recorded._"}
+{_convergence_line(train_metrics)}
 See `plots/` for the curve, and `train_metrics.jsonl` for the numbers.
 
 ## 6. Critique

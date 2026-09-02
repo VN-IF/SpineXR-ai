@@ -1,0 +1,68 @@
+data:
+  root: data
+  yaml: configs/data.yaml
+  imgsz: 1024
+  cache: ram
+  workers: 4
+  limit_train_images: null
+train:
+  seed: 42
+  deterministic: false
+  batch: 8
+  device: 0
+  amp: true
+  plots: true
+  save_period: 10
+  hsv_h: 0.0
+  hsv_s: 0.0
+  hsv_v: 0.2
+  degrees: 8.0
+  translate: 0.15
+  scale: 0.4
+  shear: 0.0
+  perspective: 0.0
+  flipud: 0.0
+  fliplr: 0.5
+  erasing: 0.0
+  mosaic: 0.0
+  close_mosaic: 30
+  mixup: 0.0
+  multi_scale: false
+  epochs: 120
+  patience: 25
+  freeze: 10
+  optimizer: AdamW
+  lr0: 0.0003
+  lrf: 0.01
+  weight_decay: 0.001
+  warmup_epochs: 3
+  warmup_momentum: 0.8
+  cos_lr: true
+  nbs: 64
+  box: 7.5
+  cls: 1.0
+  dfl: 1.5
+framework: ultralytics
+model:
+  arch: configs/archs/yolo11s-p2.yaml
+  init_weights: yolo11s.pt
+meta:
+  name: yolo11s_p2_baseline
+  hypothesis: 'A stride-4 P2 head raises AP50 on OSTEOPHYTES, and leaves the rare
+    classes roughly unchanged. Measured on our own labels: Osteophytes is 33% "small"
+    by COCO area (median 1,549 px2) and is 82% of all boxes, while the six rare classes
+    are only 4.1% small -- Vertebral collapse and Spondylolysthesis have literally
+    0% small and are 89% and 79% LARGE. A finer stride cannot help boxes that were
+    never small.
+
+    This corrects an earlier version of this hypothesis, which claimed P2 would help
+    "the small rare classes (Foraminal stenosis, Osteophytes)". That conflated small
+    with rare, and in this dataset the two are close to opposites. Foraminal stenosis
+    is 85% medium; Osteophytes is not rare.
+
+    Falsification: if mAP@0.5 rises, check the per-class table before celebrating.
+    A gain concentrated in Osteophytes is the predicted result, not evidence that
+    the rare-class problem is solved -- 82% of the boxes can move the global mean
+    on their own.
+
+    '
