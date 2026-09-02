@@ -1,0 +1,66 @@
+data:
+  root: data
+  yaml: configs/data.yaml
+  imgsz: 1024
+  cache: ram
+  workers: 4
+  limit_train_images: null
+train:
+  seed: 42
+  deterministic: false
+  batch: 8
+  device: 0
+  amp: true
+  plots: true
+  save_period: 10
+  hsv_h: 0.0
+  hsv_s: 0.0
+  hsv_v: 0.2
+  degrees: 8.0
+  translate: 0.15
+  scale: 0.4
+  shear: 0.0
+  perspective: 0.0
+  flipud: 0.0
+  fliplr: 0.5
+  erasing: 0.0
+  mosaic: 0.0
+  close_mosaic: 30
+  mixup: 0.0
+  multi_scale: false
+  epochs: 120
+  patience: 25
+  freeze: 10
+  optimizer: AdamW
+  lr0: 0.0003
+  lrf: 0.01
+  weight_decay: 0.001
+  warmup_epochs: 3
+  warmup_momentum: 0.8
+  cos_lr: true
+  nbs: 64
+  box: 7.5
+  cls: 1.0
+  dfl: 1.5
+framework: ultralytics
+model:
+  arch: yolo11s.yaml
+  init_weights: yolo11s.pt
+meta:
+  name: yolo11s_no_p2_control
+  hypothesis: 'Removing the P2 head lowers AP50 on Osteophytes and leaves the six
+    rare classes roughly unchanged. Osteophytes is 33% small by COCO area and 82%
+    of all boxes; the rare classes are 4.1% small combined, with Vertebral collapse
+    and Spondylolysthesis at literally 0%. A stride-4 head can only act on boxes that
+    were small to begin with.
+
+    Falsification, and the reason this run exists: if AP50 on Osteophytes is NOT lower
+    here, then E001''s headline owes nothing to P2, and the four extra layers and
+    their 296 random tensors were paid for with no return. Read the per-class column,
+    never the global mean -- 82% of the boxes can move that on their own in either
+    direction.
+
+    Confound to report alongside any delta: this control transfers 499/499 COCO tensors
+    while E001 transfers 297/593.
+
+    '

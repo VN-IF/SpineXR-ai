@@ -1,0 +1,54 @@
+# CONTROL — YOLO11s WITHOUT the P2 head. The other half of E001.
+#
+# E001's hypothesis is "a stride-4 P2 head raises AP50 on Osteophytes". Nothing
+# in the suite could test it. E002 is RT-DETR-l and E003 is YOLO26s+P2, so both
+# change the architecture wholesale; comparing E001 against either measures
+# "yolo11s+P2 vs a different model", never "P2 vs no P2". E001 finished at
+# mAP@0.5 = 0.2383 with Osteophytes at AP50 0.364 and 1009 small boxes still
+# missed, and that number cannot be attributed to P2 without this run.
+#
+# The ablation is exact by construction: this file extends E001's OWN parent
+# and overrides a single key. Under single-parent inheritance the diff below
+# IS the diff between the two runs -- epochs, patience, freeze, optimiser, lr,
+# loss weights and augmentation are inherited, not retyped, so they cannot
+# drift apart later.
+#
+# Measured before writing this, not assumed (both built on CPU from their specs):
+#
+#   arch                        layers   backbone[0:10] module types   init transfer
+#   configs/archs/yolo11s-p2      30     Conv Conv C3k2 ... SPPF        297/593
+#   yolo11s.yaml (stock)          24     Conv Conv C3k2 ... SPPF        499/499
+#
+# So `freeze: 10` freezes identical module types in both -- the inherited value
+# means the same thing here, which is the one inherited setting that could
+# silently have meant something else.
+#
+# The confound that CANNOT be removed, and must be reported with any delta:
+#   P2 starts with 296 randomly initialised tensors, because the P2 head and
+#   the wider neck have no counterpart in COCO-pretrained yolo11s. This control
+#   starts fully pretrained. Part of any gap is "more pretrained weights", not
+#   "finer stride". That is inherent to adding a head COCO never had; naming it
+#   is the honest option, hiding it is not.
+
+extends: models/yolo11s_p2.yaml
+
+meta:
+    name: yolo11s_no_p2_control
+    hypothesis: >
+        Removing the P2 head lowers AP50 on Osteophytes and leaves the six
+        rare classes roughly unchanged. Osteophytes is 33% small by COCO area
+        and 82% of all boxes; the rare classes are 4.1% small combined, with
+        Vertebral collapse and Spondylolysthesis at literally 0%. A stride-4
+        head can only act on boxes that were small to begin with.
+
+        Falsification, and the reason this run exists: if AP50 on Osteophytes
+        is NOT lower here, then E001's headline owes nothing to P2, and the
+        four extra layers and their 296 random tensors were paid for with no
+        return. Read the per-class column, never the global mean -- 82% of the
+        boxes can move that on their own in either direction.
+
+        Confound to report alongside any delta: this control transfers 499/499
+        COCO tensors while E001 transfers 297/593.
+
+model:
+    arch: yolo11s.yaml # stock P3/8 + P4/16 + P5/32. The single key that differs.

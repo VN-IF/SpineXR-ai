@@ -82,13 +82,13 @@ Rows are ground truth, columns are predictions, at conf=0.25. Reading a row answ
 
 ## 5. Convergence
 
-Best epoch **100** of 101, by `val_map50`. This run predates `val_map50_95`, which is what the framework actually ranks checkpoints by, so this is **not** necessarily the epoch that produced the evaluated weights.
+Best epoch **100** of 101.
 See `plots/` for the curve, and `train_metrics.jsonl` for the numbers.
 
 ## 6. Critique
 
 - ⚠️ **WARN C2** — Class collapse — most ground truth for these classes was never detected at all: Osteophytes (1658/2503 to background); Disc space narrowing (146/178 to background); Foraminal stenosis (60/67 to background); Other lesions (100/113 to background); Spondylolysthesis (43/56 to background); Vertebral collapse (40/64 to background). Global mAP can look healthy while this is happening, because one head class can carry it.
-- ⚠️ **WARN C4** — Best epoch is the last one (100). The run had not converged; a longer schedule would probably still be improving. Judged by `val_map50`: this run has no `val_map50_95`, which is what the framework ranks checkpoints by, so the evaluated weights may come from a much earlier epoch.
+- ⚠️ **WARN C4** — Best epoch is the last one (100). The run had not converged; a longer schedule would probably still be improving.
 
 ## 7. Notes
 
