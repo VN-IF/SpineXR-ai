@@ -1,0 +1,35 @@
+# CAPACITY PROBE — E002 at full resolution, three epochs.
+#
+# E001 taught this the expensive way: eleven GPU-hours were committed on an
+# estimate, and the run still had to be resumed once. RT-DETR-l is a bigger
+# unknown than YOLO11s+P2 was, on two axes at once:
+#
+#   size   32M params against 9.4M, with attention layers whose memory scales
+#          with the square of the token count -- and 1024x1024 is a lot of
+#          tokens. batch=4 in models/rtdetr_l.yaml carries a comment written
+#          for a 4 GB card that no longer exists; nobody has measured it on
+#          the T4.
+#   steps  batch=4 makes 1680 steps per epoch against E001's 840. If a step
+#          is also slower, 100 epochs could exceed BOTH the remaining budget
+#          and TRAIN_TIMEOUT_S (24 h) -- and a run that dies on the container
+#          timeout at hour 24 wastes every hour before it.
+#
+# Three epochs answers both: epoch 1 pays the dataset-scan cost, epochs 2-3
+# give a clean per-epoch time to extrapolate, and an OOM here is an OOM there.
+#
+# Identical to E002 except `epochs` and `patience`, so the measurement transfers.
+#
+# Named smoke_* on purpose: the leaderboard and the critique rules exclude
+# anything so named. Three epochs of a 100-epoch schedule is not a result.
+
+extends: models/rtdetr_l.yaml
+
+meta:
+    name: smoke_capacity_rtdetr
+    hypothesis: >
+        Not a hypothesis. Capacity and timing probe for E002: does RT-DETR-l
+        at batch=4, imgsz=1024 fit a 15 GB T4, and what does an epoch cost?
+
+train:
+    epochs: 3
+    patience: 3 # No early stop inside the probe; we want all three epochs timed.
