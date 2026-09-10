@@ -46,6 +46,22 @@ class TestRunId:
 
         assert third not in {first, second}
 
+    def test_two_seeds_get_distinct_ids_when_neither_can_see_the_other(self):
+        """Two Modal containers share a Volume but not a view of it: neither
+        sees the other's directories until it commits, so `existing` is empty
+        in BOTH. Launching seed 42 and seed 1337 of one config in the same
+        minute at the same commit therefore computed one identical id, and both
+        trainings pointed at the same folder. That happened on 2026-09-10 and
+        one run had to be killed.
+
+        The `existing` retry below is a local-filesystem safety net and cannot
+        see across containers, so uniqueness has to come from the inputs.
+        """
+        a = make_run_id("m", commit="abc1234", dirty=False, existing=set(), seed=42)
+        b = make_run_id("m", commit="abc1234", dirty=False, existing=set(), seed=1337)
+
+        assert a != b
+
 
 class TestCreateRun:
     def test_creates_the_full_subdirectory_layout(self, tmp_dir):

@@ -86,7 +86,13 @@ def run(
 
     commit, dirty = git_state(PROJECT_ROOT)
     name = cfg["meta"]["name"]
-    run_dir = create_run(name, root=EXPERIMENTS_DIR, commit=commit, dirty=dirty)
+    run_dir = create_run(
+        name,
+        root=EXPERIMENTS_DIR,
+        commit=commit,
+        dirty=dirty,
+        seed=int(cfg["train"]["seed"]),
+    )
     run_dir.config_path.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
     # The leaf file too, not only the merged result: with a single-parent
     # chain it is the diff against the parent, and the report prints it.

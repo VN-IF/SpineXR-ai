@@ -159,15 +159,32 @@ def git_state(repo: Path) -> tuple[str, bool]:
     return commit, bool(_git("status", "--porcelain"))
 
 
-def make_run_id(name: str, commit: str, dirty: bool, existing: set[str]) -> str:
+def make_run_id(
+    name: str, commit: str, dirty: bool, existing: set[str], seed: int | None = None
+) -> str:
     """Build a sortable, self-describing run id.
 
     The `-dirty` marker matters: without it the id advertises a commit that
     does not describe the code that actually ran.
+
+    The seed is in the id because the `existing` check below CANNOT see across
+    Modal containers. Two containers share a Volume but not a view of it --
+    neither sees the other's directories until it commits -- so `existing` is
+    empty in both. Seed 42 and seed 1337 of one config, launched in the same
+    minute at the same commit, computed one identical id and both trainings
+    pointed at the same folder. That happened on 2026-09-10; one run was
+    killed before the two could overwrite each other on commit.
+
+    Residual, deliberately not solved here: the same config at the same seed
+    launched twice within one minute still collides. That is a re-run of an
+    identical experiment, so losing one loses no measurement -- unlike two
+    different seeds, which is the case this project depends on for its error
+    bars.
     """
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
     sha = f"{commit}-dirty" if dirty else commit
-    run_id = f"{stamp}__{name}__{sha}"
+    seed_part = f"s{seed}__" if seed is not None else ""
+    run_id = f"{stamp}__{name}__{seed_part}{sha}"
     if run_id not in existing:
         return run_id
     n = 2
@@ -176,13 +193,19 @@ def make_run_id(name: str, commit: str, dirty: bool, existing: set[str]) -> str:
     return f"{run_id}-{n}"
 
 
-def create_run(name: str, root: Path, commit: str = "unknown", dirty: bool = True) -> RunDir:
+def create_run(
+    name: str,
+    root: Path,
+    commit: str = "unknown",
+    dirty: bool = True,
+    seed: int | None = None,
+) -> RunDir:
     """Create a fresh run directory under `root`. Never overwrites."""
     runs_root = Path(root) / "runs"
     runs_root.mkdir(parents=True, exist_ok=True)
     existing = {p.name for p in runs_root.iterdir() if p.is_dir()}
 
-    run = RunDir(runs_root / make_run_id(name, commit, dirty, existing))
+    run = RunDir(runs_root / make_run_id(name, commit, dirty, existing, seed))
     for directory in (run.weights_dir, run.eval_dir, run.qualitative_dir, run.plots_dir):
         directory.mkdir(parents=True)
     return run
