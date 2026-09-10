@@ -1,0 +1,72 @@
+# CHALLENGER — the no-P2 control with two augmentations that measurement says
+# are destroying signal rather than adding it.
+#
+# Baseline to beat: yolo11s_no_p2_control, mAP@0.5 = 0.279 +/- 0.005 over seeds
+# 42 and 1337. That +/- is measured, not assumed, so an effect here has to clear
+# roughly 0.007 on map50 to mean anything.
+#
+# THIS IS A SCREEN, NOT AN ATTRIBUTION. Two keys change at once, so a win says
+# "these two together help" and nothing about which. Isolating costs ~$2 per
+# variant and is only worth paying if the screen finds something.
+#
+# Why `scale`, measured on this dataset:
+#   Converting to imgsz=1024 already discards 87% of the original pixel AREA
+#   (median downscale 0.356 from a median 1243x2874 original). scale: 0.4 lets
+#   an image shrink to 0.6x on top of that, leaving 4.6% of the original area.
+#   E001 missed 1009 small Osteophyte boxes; the augmentation manufactures more
+#   of exactly the failure it is being asked to fix. 0.2 keeps the jitter that
+#   teaches scale invariance without pushing lesions below detectability.
+#
+# Why `fliplr`, and the honest state of the evidence:
+#   base/default.yaml justifies it as "none of the 7 classes carries a
+#   left/right label, so horizontal flip is a free 2x of training signal". That
+#   reasons from the LABEL VOCABULARY, not from projection geometry.
+#   Spondylolisthesis is defined by the DIRECTION of slip, and on a lateral
+#   film left/right in the image is anterior/posterior in the patient, so a
+#   flip turns anterolisthesis into retrolisthesis -- a different condition
+#   wearing the same label.
+#
+#   What is measured: 36% of images have a mirror correlation below 0.3, and
+#   narrow images average +0.300 against wide images' +0.456, consistent with
+#   two view types. What is NOT established: the DICOM view tags are stripped
+#   in this de-identified release, so AP vs lateral cannot be confirmed from
+#   metadata. Supporting hint only -- Spondylolisthesis was the one class that
+#   got WORSE when P2 was removed (-0.0262 AP50, -0.071 recall), the only
+#   direction-defined class in the set.
+#
+# Why `rect: true` is NOT here, despite recovering 33.9% of every tensor:
+#   ultralytics disables DataLoader shuffle when rect=True
+#   (models/yolo/detect/train.py:95). Batches would then be grouped by aspect
+#   ratio and fixed across epochs -- and since aspect ratio tracks view type
+#   here, batches would be nearly single-view. That worsens the BatchNorm
+#   instability freeze:10 exists to avoid. It is an efficiency change with a
+#   scientific side effect, so it belongs in its own run, not bundled into a
+#   test of something else.
+#
+# Read map50/map75/map50_95/ap_large. Do NOT read ap_small from one seed: its
+# measured seed spread is 0.0392, larger than any effect this project has
+# found, and a single-seed reading of it already produced one wrong conclusion.
+
+extends: models/yolo11s_p2.yaml
+
+meta:
+    name: no_p2_gentle_aug
+    hypothesis: >
+        Halving scale jitter and removing the horizontal flip raises mAP@0.5
+        above the no-P2 control's 0.279 by more than the 0.007 seed spread.
+
+        Falsification: if map50 lands inside 0.279 +/- 0.007, both
+        augmentations are neutral and the config comments defending them are
+        neither right nor wrong, just untested and now tested. If it lands
+        LOWER, fliplr really was buying data diversity and the label-vocabulary
+        argument was right for the wrong reason.
+
+        Watch Spondylolysthesis specifically. It is the only direction-defined
+        class, and it is the one the fliplr argument predicts should move most.
+
+model:
+    arch: yolo11s.yaml # matches yolo11s_no_p2_control; NOT the variable here.
+
+train:
+    scale: 0.2 # was 0.4
+    fliplr: 0.0 # was 0.5
