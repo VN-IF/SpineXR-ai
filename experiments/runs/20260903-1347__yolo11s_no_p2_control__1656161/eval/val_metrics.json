@@ -1,0 +1,197 @@
+{
+  "confusion": {
+    "axes": [
+      "Osteophytes",
+      "Disc space narrowing",
+      "Foraminal stenosis",
+      "Other lesions",
+      "Spondylolysthesis",
+      "Surgical implant",
+      "Vertebral collapse",
+      "background"
+    ],
+    "conf": 0.25,
+    "matrix": [
+      [
+        919,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1584
+      ],
+      [
+        0,
+        37,
+        0,
+        0,
+        2,
+        0,
+        0,
+        139
+      ],
+      [
+        0,
+        0,
+        10,
+        0,
+        0,
+        0,
+        0,
+        57
+      ],
+      [
+        10,
+        2,
+        0,
+        3,
+        1,
+        3,
+        0,
+        94
+      ],
+      [
+        0,
+        6,
+        0,
+        0,
+        10,
+        0,
+        0,
+        40
+      ],
+      [
+        0,
+        0,
+        0,
+        1,
+        0,
+        62,
+        0,
+        52
+      ],
+      [
+        0,
+        0,
+        0,
+        1,
+        0,
+        3,
+        17,
+        43
+      ],
+      [
+        935,
+        89,
+        14,
+        17,
+        21,
+        48,
+        13,
+        0
+      ]
+    ]
+  },
+  "fn_by_area": {
+    "Disc space narrowing": {
+      "large": 20,
+      "medium": 115,
+      "small": 4
+    },
+    "Foraminal stenosis": {
+      "large": 3,
+      "medium": 45,
+      "small": 9
+    },
+    "Osteophytes": {
+      "large": 1,
+      "medium": 673,
+      "small": 910
+    },
+    "Other lesions": {
+      "large": 29,
+      "medium": 56,
+      "small": 9
+    },
+    "Spondylolysthesis": {
+      "large": 22,
+      "medium": 18,
+      "small": 0
+    },
+    "Surgical implant": {
+      "large": 7,
+      "medium": 15,
+      "small": 30
+    },
+    "Vertebral collapse": {
+      "large": 23,
+      "medium": 20,
+      "small": 0
+    }
+  },
+  "global": {
+    "ap_large": 0.13485260266097543,
+    "ap_medium": 0.10907096712773207,
+    "ap_small": 0.07531496943015387,
+    "ar100": 0.3445884215636954,
+    "map50": 0.28275401982227244,
+    "map50_95": 0.12923251324761456,
+    "map75": 0.10199596927116594
+  },
+  "per_class": {
+    "Disc space narrowing": {
+      "ap50": 0.17044471505830358,
+      "ap75": 0.030564419149584195,
+      "gt_count": 178,
+      "precision": 0.27611940298507465,
+      "recall": 0.20786516853932585
+    },
+    "Foraminal stenosis": {
+      "ap50": 0.24007798376965647,
+      "ap75": 0.030868901550396934,
+      "gt_count": 67,
+      "precision": 0.4166666666666667,
+      "recall": 0.14925373134328357
+    },
+    "Osteophytes": {
+      "ap50": 0.3619625846931232,
+      "ap75": 0.04504703087964095,
+      "gt_count": 2503,
+      "precision": 0.49302575107296137,
+      "recall": 0.36715940870954855
+    },
+    "Other lesions": {
+      "ap50": 0.013100454199696972,
+      "ap75": 0.0010696260659316665,
+      "gt_count": 113,
+      "precision": 0.13636363636363635,
+      "recall": 0.02654867256637168
+    },
+    "Spondylolysthesis": {
+      "ap50": 0.19703696866708942,
+      "ap75": 0.06380816328550806,
+      "gt_count": 56,
+      "precision": 0.29411764705882354,
+      "recall": 0.17857142857142858
+    },
+    "Surgical implant": {
+      "ap50": 0.5946409309565149,
+      "ap75": 0.35614107452599375,
+      "gt_count": 115,
+      "precision": 0.5344827586206896,
+      "recall": 0.5391304347826087
+    },
+    "Vertebral collapse": {
+      "ap50": 0.4020145014115223,
+      "ap75": 0.18647256944110605,
+      "gt_count": 64,
+      "precision": 0.5666666666666667,
+      "recall": 0.265625
+    }
+  },
+  "protocol_version": 1,
+  "schema_version": 2,
+  "split": "val"
+}

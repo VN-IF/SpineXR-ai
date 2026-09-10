@@ -8,8 +8,8 @@ Every figure here comes from `evaluate.py` via pycocotools. The `val_map50` in `
 
 | Experiment | Seeds | mAP@0.5 | Δ vs best | Notes |
 |---|---:|---|---:|---|
-| yolo11s_no_p2_control | 1 | 0.276 | +0.00 pp |  |
-| yolo11s_p2_baseline | 1 | 0.238 | -3.77 pp |  |
+| yolo11s_no_p2_control | 2 | 0.279 ± 0.005 | +0.00 pp |  |
+| yolo11s_p2_baseline | 1 | 0.238 | -4.11 pp |  |
 
 ---
 
